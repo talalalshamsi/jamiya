@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>جمعيتي</title>
-<meta name="claude:search" content="تطبيق جوال لإدارة جمعية مالية خاصة بنظام الأسهم. المدير يضيف الأعضاء وعدد أسهم كل عضو، ويرتب جدول القبض، ويسجل الدفعات الشهرية ويصدر إيصالات، وفيه الشروط والأحكام وتوقيع الأعضاء وأنصاف الأسهم. فيه قائمة المتأخرين وتذكير على واتساب. واجهة عربية خضراء بتبويبات سفلية، تشبه تطبيقات الدفعات والمحافظ.">
+<meta name="claude:search" content="تطبيق جوال لإدارة جمعية مالية خاصة بنظام الأسهم. مسؤول الجمعية يضيف الأعضاء وعدد أسهم كل عضو، ويرتب جدول القبض، ويسجل الدفعات الشهرية ويصدر إيصالات، وفيه الشروط والأحكام وتوقيع الأعضاء وأنصاف الأسهم. فيه قائمة المتأخرين وتذكير على واتساب. واجهة عربية خضراء بتبويبات سفلية، تشبه تطبيقات الدفعات والمحافظ.">
 <meta name="theme-color" content="#0f5c4d">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.svg">
@@ -165,8 +165,8 @@ function termsSections(){
   `القبضة: ${money(pot())} · مدة الجمعية: ${S.months.length} شهور`,
   `تبدأ في: ${fmtM(0)}`,
   `الدفع من يوم 1 إلى يوم ${S.day} من كل شهر، والتسليم يوم ${S.payDay}`,
-  'طريقة الدفع: تحويل أو كاش للمدير، وكل دفعة لها إيصال',
-  `مدير الجمعية: ${S.manager||'________'}`]],
+  'طريقة الدفع: تحويل أو كاش لمسؤول الجمعية، وكل دفعة لها إيصال',
+  `مسؤول الجمعية: ${S.manager||'________'}`]],
  ['أولاً: الاشتراك والأسهم',[
   `تقدر تشترك بسهم واحد أو أكثر أو نص سهم بـ ${money(S.amount/2)}.`,
   'يعتبر اشتراكك مؤكد لما توقّع على هالورقة وتدفع قسط أول شهر.',
@@ -182,10 +182,10 @@ function termsSections(){
  ['رابعاً: التأخير',[
   `إذا ما دفعت لين يوم ${S.day} من الشهر، تعتبر متأخر ويوصلك تذكير على الواتساب.`]],
  ['خامساً: الانسحاب',[
-  `الانسحاب مسموح بس قبل ما تبدأ الجمعية (${fmtM(0)})، ولازم بديل مكانك ويوافق عليه المدير. وإذا ما لقى بديل، ينشال سهمه وينقص عدد أسهم الجمعية، فتقل قيمة القبضة وتقصر مدة الجمعية بنفس العدد (مثلاً لو صارت ${Math.max(n-1,1)} أسهم، تصير القبضة ${money(Math.max(n-1,1)*S.amount)} والمدة ${Math.max(n-1,1)} شهور).`,
+  `الانسحاب مسموح بس قبل ما تبدأ الجمعية (${fmtM(0)})، ولازم بديل مكانك ويوافق عليه مسؤول الجمعية. وإذا ما لقى بديل، ينشال سهمه وينقص عدد أسهم الجمعية، فتقل قيمة القبضة وتقصر مدة الجمعية بنفس العدد (مثلاً لو صارت ${Math.max(n-1,1)} أسهم، تصير القبضة ${money(Math.max(n-1,1)*S.amount)} والمدة ${Math.max(n-1,1)} شهور).`,
   'ما تقدر تنسحب بعد ما تبدأ الجمعية.']],
  ['سادساً: الإدارة والوضوح',[
-  'المدير يسجّل كل دفعة وكل استلام، وأي عضو يبي سجله يرسله له.',
+  'مسؤول الجمعية يسجّل كل دفعة وكل استلام، وأي عضو يبي سجله يرسله له.',
   'أي خلاف نحله بيننا بالتراضي.']],
  ['إقرار العضو',[
   'أنا الموقّع قريت الشروط ووافقت عليها، وألتزم أدفع القسط كل شهر لين تخلص الجمعية، وأي مبلغ يظل علي بعد ما آخذ قبضتي يعتبر دين في ذمتي لباقي الأعضاء.']]
@@ -270,7 +270,7 @@ function vSet(){
   <label for="sName">اسم الجمعية</label><input id="sName" value="${esc(S.name)}">
   <div class="grid2"><div><label for="sAmt">قيمة السهم الشهرية (د.إ)</label><input id="sAmt" type="number" min="1" inputmode="numeric" value="${S.amount}"></div><div><label for="sStart">شهر البداية</label><input id="sStart" type="month" value="${S.start}"></div></div>
   <div class="grid2"><div><label for="sDay">آخر يوم للدفع</label><input id="sDay" type="number" min="1" max="27" inputmode="numeric" value="${S.day}"></div><div><label for="sPay">يوم التسليم</label><input id="sPay" type="number" min="2" max="28" inputmode="numeric" value="${S.payDay}"></div></div>
-  <label for="sMgr">مدير الجمعية</label><input id="sMgr" value="${esc(S.manager||'')}" placeholder="اسمك">
+  <label for="sMgr">مسؤول الجمعية</label><input id="sMgr" value="${esc(S.manager||'')}" placeholder="اسمك">
   <div style="margin-top:12px"><button class="btn" data-act="saveset">حفظ</button></div></div>
  <div class="card"><div class="row between"><h2 style="margin:0">الشروط والأحكام</h2><button class="btn sec sm" data-act="terms">عرض</button></div><div class="mute" style="margin-top:6px">تتحدث الأرقام فيها بروحها من الإعدادات. ترسلها لكل عضو من صفحته.</div>
   <div class="actions" style="justify-content:flex-start;margin-top:10px"><a class="btn wa sm" target="_blank" href="https://wa.me/?text=${encodeURIComponent(termsText())}">إرسال للقروب</a></div></div>
@@ -313,7 +313,7 @@ function showEdit(id){
 }
 function showQuit(id){
  const m=mem(id),n=totalShares()-m.shares;
- sheet(`<h2>انسحاب ${esc(m.name)}</h2><p class="mute">الجمعية بعدها ما بدأت. حسب الشروط: لازم بديل يوافق عليه المدير. وإذا ما فيه بديل، ينشال سهمه وتصير الجمعية ${n} أسهم، والقبضة ${money(n*S.amount)}.</p>
+ sheet(`<h2>انسحاب ${esc(m.name)}</h2><p class="mute">الجمعية بعدها ما بدأت. حسب الشروط: لازم بديل يوافق عليه مسؤول الجمعية. وإذا ما فيه بديل، ينشال سهمه وتصير الجمعية ${n} أسهم، والقبضة ${money(n*S.amount)}.</p>
  <label for="qName">اسم البديل</label><input id="qName" placeholder="اتركه فاضي إذا ما فيه بديل"><label for="qPhone">رقم واتساب البديل</label><input id="qPhone" inputmode="tel">
  <div class="actions" style="margin-top:14px"><button class="btn icon" data-act="close">إلغاء</button><button class="btn red" data-act="quitno" data-id="${id}">بدون بديل</button><button class="btn" data-act="quitsub" data-id="${id}">البديل ياخذ مكانه</button></div>`);
 }

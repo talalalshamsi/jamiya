@@ -83,12 +83,13 @@ const NAV=[
 ];
 let tab='home', payIdx=null;
 
-function blank(){const d=new Date();return {name:'جمعيتي',amount:1000,start:d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'),day:5,payDay:6,manager:'',members:[],months:[],payments:{},paidOut:{},seq:1}}
+function blank(){const d=new Date();return {name:'جمعيتي',amount:1000,start:d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'),day:5,payDay:6,manager:'',mgrSig:'',members:[],months:[],payments:{},paidOut:{},outSig:{},seq:1}}
 function load(){
  let s=blank();
  try{const r=localStorage.getItem(KEY);if(r)s=Object.assign(blank(),JSON.parse(r))}catch(e){}
  if(Array.isArray(s.order)){if(!s.months||!s.months.length)s.months=s.order.map(id=>[id,id]);delete s.order}
  if(!s.payDay)s.payDay=Math.min(28,(s.day||5)+1);
+ if(!s.outSig)s.outSig={};
  return s;
 }
 let S=load();
@@ -197,6 +198,134 @@ function termsText(m){
 }
 function termsHtml(){return termsSections().map(([t,l])=>`<h3 style="margin:16px 0 6px;font-size:16px;color:var(--pri)">${esc(t)}</h3>`+(t==='ملخص الجمعية'?`<ul style="margin:0;padding-inline-start:20px;line-height:1.9">${l.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:`<ol style="margin:0;padding-inline-start:20px;line-height:1.9">${l.map(x=>`<li>${esc(x)}</li>`).join('')}</ol>`)).join('')}
 
+/* ===== التوقيع الإلكتروني وملفات PDF ===== */
+function sigPad(){return `<canvas id="pad" width="900" height="340" style="display:block;width:100%;height:auto;border:1.5px dashed #c9c1ad;border-radius:12px;background:#fff;touch-action:none;margin-top:10px"></canvas><div class="row between" style="margin-top:6px"><span class="mute" id="padMsg">وقّع بإصبعك داخل المربع</span><button class="btn icon sm" data-act="padclear">مسح</button></div>`}
+function initPad(){
+ const c=$('#pad');if(!c)return;const x=c.getContext('2d');let down=false,last=null;c.dirty=false;
+ x.lineWidth=5;x.lineCap='round';x.lineJoin='round';x.strokeStyle=x.fillStyle='#10294a';
+ const pt=e=>{const r=c.getBoundingClientRect();return[(e.clientX-r.left)*c.width/r.width,(e.clientY-r.top)*c.height/r.height]};
+ c.onpointerdown=e=>{e.preventDefault();down=true;last=pt(e);try{c.setPointerCapture(e.pointerId)}catch(_){}x.beginPath();x.arc(last[0],last[1],2.5,0,7);x.fill();c.dirty=true};
+ c.onpointermove=e=>{if(!down)return;e.preventDefault();const p=pt(e);x.beginPath();x.moveTo(last[0],last[1]);x.lineTo(p[0],p[1]);x.stroke();last=p};
+ c.onpointerup=c.onpointercancel=()=>{down=false};
+}
+function padData(){
+ const c=$('#pad');if(!c||!c.dirty){const m=$('#padMsg');if(m){m.textContent='لازم التوقيع أول';m.style.color='var(--red)'}return null}
+ const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let x0=c.width,y0=c.height,x1=0,y1=0;
+ for(let y=0;y<c.height;y++)for(let x=0;x<c.width;x++)if(d[(y*c.width+x)*4+3]>10){if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y}
+ const p=12;x0=Math.max(0,x0-p);y0=Math.max(0,y0-p);x1=Math.min(c.width,x1+p);y1=Math.min(c.height,y1+p);
+ const o=document.createElement('canvas');o.width=x1-x0;o.height=y1-y0;o.getContext('2d').drawImage(c,x0,y0,o.width,o.height,0,0,o.width,o.height);
+ return o.toDataURL('image/png');
+}
+const loadImg=src=>new Promise(r=>{if(!src)return r(null);const im=new Image();im.onload=()=>r(im);im.onerror=()=>r(null);im.src=src});
+
+const PW=1240,PH=1754,MX=110,FF='"Geeza Pro","SF Arabic","Noto Naskh Arabic","Segoe UI",Tahoma,"DejaVu Sans",sans-serif';
+class Doc{
+ constructor(){this.pages=[];this.add()}
+ add(){const c=document.createElement('canvas');c.width=PW;c.height=PH;const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,PW,PH);x.fillStyle='#0f5c4d';x.fillRect(0,0,PW,16);x.fillStyle='#b8893b';x.fillRect(0,16,PW,5);try{x.direction='rtl'}catch(_){}x.textBaseline='middle';this.c=c;this.x=x;this.pages.push(c);this.y=90}
+ font(sz,w){this.x.font=`${w||500} ${sz}px ${FF}`}
+ need(h){if(this.y+h>PH-120)this.add()}
+ wrap(t,sz,w,maxW){this.font(sz,w);const out=[];let cur='';for(const wd of String(t).split(/\s+/)){const tst=cur?cur+' '+wd:wd;if(cur&&this.x.measureText(tst).width>maxW){out.push(cur);cur=wd}else cur=tst}if(cur)out.push(cur);return out}
+ put(t,xx,yy,sz,w,color,align){this.font(sz,w);this.x.fillStyle=color||'#1d2a26';this.x.textAlign=align||'right';this.x.fillText(t,xx,yy)}
+ text(t,o={}){const sz=o.sz||27,w=o.w||500,lh=sz*(o.lh||1.75),ind=o.indent||0;const L=this.wrap(t,sz,w,PW-2*MX-ind);
+  L.forEach((ln,k)=>{this.need(lh);const yy=this.y+lh/2;if(o.center)this.put(ln,PW/2,yy,sz,w,o.color,'center');else{this.put(ln,PW-MX-ind,yy,sz,w,o.color);if(k===0&&o.num)this.put(o.num,PW-MX,yy,sz,800,'#0f5c4d')}this.y+=lh});this.y+=o.gap??6}
+ title(t,sub){this.y+=10;this.text(t,{sz:46,w:800,center:true,color:'#0f5c4d',lh:1.4,gap:0});if(sub)this.text(sub,{sz:26,center:true,color:'#6b7772',gap:0});this.y+=18;this.x.fillStyle='#e4dfd4';this.x.fillRect(MX,this.y,PW-2*MX,2);this.y+=30}
+ head(t){this.need(90);this.y+=16;this.put(t,PW-MX,this.y+22,31,800,'#0f5c4d');this.x.fillStyle='#b8893b';this.x.fillRect(PW-MX-70,this.y+46,70,4);this.y+=66}
+ table(rows){const rh=62;rows.forEach(([k,v],n)=>{this.need(rh);this.x.fillStyle=n%2?'#fff':'#f7f5ef';this.x.fillRect(MX,this.y,PW-2*MX,rh);this.put(k,PW-MX-24,this.y+rh/2,25,500,'#6b7772');this.put(v,PW-MX-330,this.y+rh/2,27,700,'#1d2a26');this.y+=rh});this.x.strokeStyle='#e4dfd4';this.x.lineWidth=2;this.y+=24}
+ sigs(boxes){const h=330,gap=40,bw=(PW-2*MX-gap)/2;this.need(h+20);this.y+=10;
+  boxes.forEach((b,k)=>{const bx=PW-MX-bw-k*(bw+gap),by=this.y,x=this.x;x.strokeStyle='#e4dfd4';x.lineWidth=2;x.beginPath();x.roundRect?x.roundRect(bx,by,bw,h,18):x.rect(bx,by,bw,h);x.stroke();
+   this.put(b.label,bx+bw-24,by+38,24,700,'#0f5c4d');
+   if(b.img){const mw=bw-60,mh=150,s=Math.min(mw/b.img.width,mh/b.img.height,1.2);const w=b.img.width*s,hh=b.img.height*s;x.drawImage(b.img,bx+(bw-w)/2,by+70+(mh-hh)/2,w,hh)}
+   else this.put(b.empty||'',bx+bw/2,by+145,22,500,'#b0aaa0','center');
+   x.fillStyle='#c9c1ad';x.fillRect(bx+30,by+232,bw-60,2);
+   this.put(b.name||'',bx+bw-30,by+266,25,700,'#1d2a26');if(b.date)this.put(b.date,bx+bw-30,by+302,22,500,'#6b7772')});
+  this.y+=h+20}
+ finish(label){const n=this.pages.length;this.pages.forEach((c,k)=>{const x=c.getContext('2d');x.fillStyle='#e4dfd4';x.fillRect(MX,PH-92,PW-2*MX,2);x.textBaseline='middle';x.font=`500 21px ${FF}`;x.fillStyle='#8a948f';x.textAlign='right';x.fillText(`${label} · جمعية «${S.name}»`,PW-MX,PH-60);x.textAlign='left';x.fillText(`${k+1} / ${n}`,MX,PH-60)})}
+}
+function pdfBlob(pages){
+ const enc=new TextEncoder(),parts=[],offs=[];let len=0;const push=s=>{const b=typeof s==='string'?enc.encode(s):s;parts.push(b);len+=b.length};
+ const W=595.28,H=841.89,n=pages.length,total=2+3*n;
+ push('%PDF-1.4\n');
+ offs[1]=len;push('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
+ offs[2]=len;push(`2 0 obj\n<< /Type /Pages /Count ${n} /Kids [${pages.map((_,k)=>`${3+3*k} 0 R`).join(' ')}] >>\nendobj\n`);
+ pages.forEach((c,k)=>{const p=3+3*k,ct=p+1,im=p+2;const b64=c.toDataURL('image/jpeg',0.9).split(',')[1],bin=atob(b64),bytes=new Uint8Array(bin.length);for(let q=0;q<bin.length;q++)bytes[q]=bin.charCodeAt(q);
+  const cs=`q ${W} 0 0 ${H} 0 0 cm /Im0 Do Q`;
+  offs[p]=len;push(`${p} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /XObject << /Im0 ${im} 0 R >> >> /Contents ${ct} 0 R >>\nendobj\n`);
+  offs[ct]=len;push(`${ct} 0 obj\n<< /Length ${cs.length} >>\nstream\n${cs}\nendstream\nendobj\n`);
+  offs[im]=len;push(`${im} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${c.width} /Height ${c.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${bytes.length} >>\nstream\n`);push(bytes);push('\nendstream\nendobj\n')});
+ const xref=len;let t=`xref\n0 ${total+1}\n0000000000 65535 f \n`;for(let k=1;k<=total;k++)t+=String(offs[k]).padStart(10,'0')+' 00000 n \n';
+ push(t+`trailer\n<< /Size ${total+1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`);
+ return new Blob(parts,{type:'application/pdf'});
+}
+const outAmt=i=>isSplit(i)?pot()/2:pot();
+async function buildDoc(kind,id,i){
+ const m=mem(id),mg=await loadImg(S.mgrSig),D=new Doc(),mgr={label:'مسؤول الجمعية',img:mg,name:S.manager||'',empty:'لم يضف توقيعه'};
+ let name='',label='';
+ if(kind==='terms'){
+  const si=await loadImg(m.sig);label='الشروط والأحكام';name=`الشروط والأحكام - ${m.name}.pdf`;
+  D.title(`شروط وأحكام جمعية «${S.name}»`,'إقرار عضو');
+  D.table([['العضو',m.name],['رقم الواتساب',m.phone||'—'],['الأسهم',shareTxt(m.shares)],['القسط الشهري',money(due(m))],['شهر الاستلام',monthsOf(m.id).map(fmtM).join('، ')||'—']]);
+  for(const [t,l] of termsSections()){D.head(t);l.forEach((x,k)=>D.text(x,{indent:t==='ملخص الجمعية'?30:46,num:t==='ملخص الجمعية'?'•':(k+1)+'.'}))}
+  D.sigs([{label:'توقيع العضو',img:si,name:m.name,date:m.agreed?fmtD(parseIso(m.agreed)):'',empty:m.agreed?'وافق بدون توقيع إلكتروني':'لم يوقّع'},mgr]);
+ }else if(kind==='pay'){
+  const r=rec(i,id);label=`إيصال دفع رقم ${r.no}`;name=`إيصال دفع ${r.no} - ${m.name}.pdf`;
+  D.title('إيصال استلام دفعة',`رقم ${r.no}`);
+  D.text(`استلمت أنا مسؤول جمعية «${S.name}» من ${m.name} مبلغ ${money(r.amount)}، وهو قسط شهر ${fmtM(i)} عن ${shareTxt(m.shares)}.`,{sz:30,lh:1.8,gap:24});
+  D.table([['رقم الإيصال',String(r.no)],['العضو',m.name],['الشهر',fmtM(i)],['الأسهم',shareTxt(m.shares)],['المبلغ',money(r.amount)],['تاريخ الدفع',fmtD(parseIso(r.date))]]);
+  D.sigs([mgr]);
+ }else{
+  const o=(S.outSig[i]||{})[id]||{},si=await loadImg(o.sig);label=`إيصال تسليم شهر ${fmtM(i)}`;name=`إيصال تسليم ${fmtM(i)} - ${m.name}.pdf`;
+  D.title('إيصال تسليم مبلغ الجمعية',`شهر ${fmtM(i)} · الدور ${i+1} من ${S.months.length}`);
+  D.text(`أقر أنا ${m.name} بأني استلمت من مسؤول جمعية «${S.name}» مبلغ ${money(outAmt(i))}، وهو قبضتي لشهر ${fmtM(i)}، وألتزم أكمّل دفع الأقساط الشهرية لين تخلص الجمعية.`,{sz:30,lh:1.8,gap:24});
+  D.table([['المستلم',m.name],['الشهر',fmtM(i)],['المبلغ',money(outAmt(i))],['تاريخ التسليم',o.date?fmtD(parseIso(o.date)):'—']]);
+  D.sigs([{label:'توقيع المستلم',img:si,name:m.name,date:o.date?fmtD(parseIso(o.date)):'',empty:'لم يوقّع'},mgr]);
+ }
+ D.finish(label);
+ return {blob:pdfBlob(D.pages),name:name.replace(/[\/\\:*?"<>|]/g,'-'),preview:D.pages[0].toDataURL('image/jpeg',0.7)};
+}
+let PDF=null;
+async function makeDoc(kind,id,i,before=''){
+ sheet(`${before}<div class="empty">جاري تجهيز الملف…</div>`);
+ try{PDF=await buildDoc(kind,id,i)}catch(e){sheet(`<h2>صار خطأ</h2><p class="mute">${esc(e.message||e)}</p><div class="actions"><button class="btn" data-act="close">تمام</button></div>`);return}
+ const m=mem(id);
+ sheet(`${before}<div class="row between"><h2 style="margin:0">${esc(PDF.name.replace(/\.pdf$/,''))}</h2><button class="btn icon" data-act="close" aria-label="إغلاق">✕</button></div>
+ <img src="${PDF.preview}" alt="معاينة الصفحة الأولى" style="display:block;width:100%;max-width:360px;margin:12px auto;border:1px solid var(--line);border-radius:8px;box-shadow:0 4px 14px rgba(0,0,0,.08)">
+ <div class="mute" style="text-align:center">اضغط «إرسال» واختار واتساب${m?.name?` وبعدها ${esc(m.name)}`:''}</div>
+ <div class="actions" style="justify-content:center;margin-top:12px"><button class="btn" data-act="sharepdf">إرسال الملف</button><button class="btn sec" data-act="dlpdf">تنزيل</button></div>`);
+}
+function sharePdf(){
+ if(!PDF)return;const f=new File([PDF.blob],PDF.name,{type:'application/pdf'});
+ if(navigator.canShare&&navigator.canShare({files:[f]})){navigator.share({files:[f],title:PDF.name}).catch(e=>{if(e&&e.name!=='AbortError')dlPdf()});return}
+ dlPdf();
+}
+function dlPdf(){if(!PDF)return;const u=URL.createObjectURL(PDF.blob),l=document.createElement('a');l.href=u;l.download=PDF.name;document.body.appendChild(l);l.click();l.remove();setTimeout(()=>URL.revokeObjectURL(u),4000)}
+
+function showSignTerms(id){
+ const m=mem(id);
+ sheet(`<div class="row between"><h2 style="margin:0">توقيع ${esc(m.name)}</h2><button class="btn icon" data-act="close" aria-label="إغلاق">✕</button></div>
+ <div class="mute" style="margin-top:6px">خل العضو يقرا الشروط ويوقّع بإصبعه. بعد التوقيع يطلع لك ملف PDF ترسله له.</div>
+ <details style="margin-top:10px;background:#f7f5ef;border-radius:12px;padding:10px 12px"><summary style="font-weight:700;cursor:pointer">قراءة الشروط والأحكام</summary><div style="font-size:14px">${termsHtml()}</div></details>
+ <div style="margin-top:12px;font-size:14px;line-height:1.7"><b>إقرار:</b> أنا ${esc(m.name)} قريت الشروط ووافقت عليها، وألتزم بالقسط الشهري ${money(due(m))} لين تخلص الجمعية.</div>
+ ${sigPad()}
+ <div class="actions" style="margin-top:14px"><button class="btn icon" data-act="close">إلغاء</button><button class="btn" data-act="savesig" data-id="${id}">اعتماد التوقيع</button></div>`);initPad();
+}
+function showMgrSig(){
+ sheet(`<div class="row between"><h2 style="margin:0">توقيع مسؤول الجمعية</h2><button class="btn icon" data-act="close" aria-label="إغلاق">✕</button></div><div class="mute" style="margin-top:6px">توقّع مرة وحدة، وينحط توقيعك على كل الإيصالات والشروط.</div>${sigPad()}<div class="actions" style="margin-top:14px"><button class="btn icon" data-act="close">إلغاء</button><button class="btn" data-act="savemgr">حفظ التوقيع</button></div>`);initPad();
+}
+function showPayout(i,k){
+ const ids=recips(i),id=ids[k],m=mem(id);if(!m)return;
+ sheet(`<div class="row between"><h2 style="margin:0">تسليم قبضة ${fmtM(i)}</h2><button class="btn icon" data-act="close" aria-label="إغلاق">✕</button></div>
+ ${ids.length>1?`<div class="mute" style="margin-top:4px">المستلم ${k+1} من ${ids.length}</div>`:''}
+ <div class="receipt" style="line-height:1.8">أقر أنا <b>${esc(m.name)}</b> بأني استلمت مبلغ <b>${money(outAmt(i))}</b>، وهو قبضتي لشهر ${fmtM(i)}، وألتزم أكمّل دفع الأقساط لين تخلص الجمعية.</div>
+ <div class="mute">توقيع المستلم:</div>${sigPad()}
+ <div class="actions" style="margin-top:14px"><button class="btn icon" data-act="close">إلغاء</button><button class="btn" data-act="saveout" data-i="${i}" data-k="${k}">تأكيد الاستلام</button></div>`);initPad();
+}
+function showOutDone(i){
+ const ids=recips(i);
+ sheet(`<div class="row between"><h2 style="margin:0">تم تسليم قبضة ${fmtM(i)} ✓</h2><button class="btn icon" data-act="close" aria-label="إغلاق">✕</button></div>
+ <div class="list" style="margin-top:8px">${ids.map(id=>{const o=(S.outSig[i]||{})[id]||{};return `<div class="item"><div class="grow"><div class="name">${esc(mem(id)?.name||'—')}</div><div class="mute">${money(outAmt(i))}${o.date?' · '+fmtD(parseIso(o.date)):''}</div></div><button class="btn sm" data-act="pdf" data-kind="out" data-id="${id}" data-i="${i}">إيصال التسليم PDF</button></div>`}).join('')}</div>
+ <div class="actions" style="margin-top:12px;justify-content:flex-start"><button class="btn red sm" data-act="unout" data-i="${i}">إلغاء التسليم</button></div>`);
+}
+
 function render(){
  $('#title').textContent=S.name;
  $('#sub').textContent=S.members.length?`${S.members.length} أعضاء · ${totalShares()} أسهم · السهم ${money(S.amount)} شهرياً`:'ابدأ بإضافة الأعضاء';
@@ -239,7 +368,7 @@ function vPay(){
  <div class="card"><div class="row between"><div><div class="mute">المستلم</div><div class="name">${esc(recipNames(i))}</div></div><div style="text-align:left"><div class="mute">المجموع</div><div class="name">${money(got)} / ${money(pot())}</div></div></div>
   <div class="bar"><i style="width:${pot()?got/pot()*100:0}%"></i></div>
   <div class="mute">الدفع من 1 إلى ${S.day} · التسليم ${fmtD(payoutDate(i))}</div>
-  <div class="row between" style="margin-top:10px"><span class="mute">${S.paidOut[i]?'سُلّمت القبضة':ok?'اكتمل المبلغ، جاهزة للتسليم':`ما تتسلّم إلا بعد ما يدفع الكل (باقي ${left})`}</span><button class="btn sm ${S.paidOut[i]?'':'sec'}" data-act="out" data-i="${i}" ${!ok&&!S.paidOut[i]?'disabled':''}>${S.paidOut[i]?'✓ تم التسليم':'تأكيد التسليم'}</button></div>
+  <div class="row between" style="margin-top:10px"><span class="mute">${S.paidOut[i]?'سُلّمت القبضة':ok?'اكتمل المبلغ، جاهزة للتسليم':`ما تتسلّم إلا بعد ما يدفع الكل (باقي ${left})`}</span><button class="btn sm ${S.paidOut[i]?'':'sec'}" data-act="out" data-i="${i}" ${!ok&&!S.paidOut[i]?'disabled':''}>${S.paidOut[i]?'✓ تم التسليم · الإيصال':'تأكيد التسليم'}</button></div>
  </div>
  <div class="card list">${S.members.map(m=>{const x=P[m.id],late=isLate(i,m.id);return `<div class="item"><div class="av">${initial(m.name)}</div><div class="grow"><div class="name">${esc(m.name)}</div><div class="mute">${money(due(m))} · ${shareTxt(m.shares)}</div>
   <div style="margin-top:4px">${x?`<span class="chip">دفع · إيصال ${x.no}</span>`:late?'<span class="chip red">متأخر</span>':'<span class="chip gray">لم يدفع</span>'}</div></div>
@@ -272,6 +401,7 @@ function vSet(){
   <div class="grid2"><div><label for="sDay">آخر يوم للدفع</label><input id="sDay" type="number" min="1" max="27" inputmode="numeric" value="${S.day}"></div><div><label for="sPay">يوم التسليم</label><input id="sPay" type="number" min="2" max="28" inputmode="numeric" value="${S.payDay}"></div></div>
   <label for="sMgr">مسؤول الجمعية</label><input id="sMgr" value="${esc(S.manager||'')}" placeholder="اسمك">
   <div style="margin-top:12px"><button class="btn" data-act="saveset">حفظ</button></div></div>
+ <div class="card"><div class="row between"><div><h2 style="margin:0">توقيعك</h2><div class="mute">ينحط على الإيصالات وملف الشروط</div></div>${S.mgrSig?`<img src="${S.mgrSig}" alt="توقيعك" style="height:44px;max-width:120px;object-fit:contain">`:''}</div><div style="margin-top:10px"><button class="btn ${S.mgrSig?'sec':''} sm" data-act="mgrsig">${S.mgrSig?'تغيير التوقيع':'إضافة توقيعك ✍'}</button></div></div>
  <div class="card"><div class="row between"><h2 style="margin:0">الشروط والأحكام</h2><button class="btn sec sm" data-act="terms">عرض</button></div><div class="mute" style="margin-top:6px">تتحدث الأرقام فيها بروحها من الإعدادات. ترسلها لكل عضو من صفحته.</div>
   <div class="actions" style="justify-content:flex-start;margin-top:10px"><a class="btn wa sm" target="_blank" href="https://wa.me/?text=${encodeURIComponent(termsText())}">إرسال للقروب</a></div></div>
  <div class="card"><h2>نسخة احتياطية</h2><div class="mute">البيانات محفوظة على هالجوال بس. خذ نسخة كل فترة وارسلها لنفسك.</div>
@@ -288,7 +418,7 @@ function showTerms(){sheet(`<div class="row between"><h2 style="margin:0">الش
 function showReceipt(id,i){
  const m=mem(id),r=rec(i,id);if(!m||!r)return;
  sheet(`<div class="receipt"><div class="t">إيصال دفع رقم ${r.no}</div>${receiptText(m,i).split('\n').slice(1).map(l=>`<div>${esc(l)}</div>`).join('')}</div>
- <div class="actions noprint">${m.phone?`<a class="btn wa" target="_blank" href="${waLink(m,receiptText(m,i))}">إرسال واتساب</a>`:''}<button class="btn sec" data-act="print">طباعة / PDF</button><button class="btn icon" data-act="close">إغلاق</button></div>`);
+ <div class="actions noprint"><button class="btn" data-act="pdf" data-kind="pay" data-id="${id}" data-i="${i}">ملف PDF</button>${m.phone?`<a class="btn wa" target="_blank" href="${waLink(m,receiptText(m,i))}">نص واتساب</a>`:''}<button class="btn icon" data-act="close">إغلاق</button></div>`);
 }
 function showLog(id){
  const m=mem(id);if(!m)return;
@@ -306,8 +436,8 @@ function showEdit(id){
  const m=mem(id),got=started();
  sheet(`<div class="row between"><h2 style="margin:0">${esc(m.name)}</h2><button class="btn icon" data-act="close" aria-label="إغلاق">✕</button></div>
  <label for="eName">الاسم</label><input id="eName" value="${esc(m.name)}"><label for="ePhone">رقم الواتساب</label><input id="ePhone" inputmode="tel" value="${esc(m.phone||'')}">
- <div class="card" style="margin-top:14px"><div class="row between"><div><b>الشروط والأحكام</b><div class="mute">${m.agreed?`وقّع ${fmtD(parseIso(m.agreed))}`:'ما وقّع للحين'}</div></div><button class="btn sm ${m.agreed?'sec':''}" data-act="agree" data-id="${id}">${m.agreed?'إلغاء التوقيع':'وقّع ✓'}</button></div>
- ${m.phone?`<div style="margin-top:10px"><a class="btn wa sm" target="_blank" href="${waLink(m,termsText(m))}">إرسال الشروط له</a></div>`:''}</div>
+ <div class="card" style="margin-top:14px"><div class="row between"><div><b>الشروط والأحكام</b><div class="mute">${m.agreed?`وقّع ${fmtD(parseIso(m.agreed))}${m.sig?' · توقيع إلكتروني':''}`:'ما وقّع للحين'}</div></div>${m.sig?`<img src="${m.sig}" alt="توقيع ${esc(m.name)}" style="height:40px;max-width:110px;object-fit:contain">`:''}</div>
+ <div class="actions" style="justify-content:flex-start;margin-top:10px">${m.agreed?`<button class="btn sm" data-act="pdf" data-kind="terms" data-id="${id}">ملف الشروط PDF</button><button class="btn sec sm" data-act="signterms" data-id="${id}">إعادة التوقيع</button><button class="btn icon sm" data-act="unagree" data-id="${id}">إلغاء التوقيع</button>`:`<button class="btn sm" data-act="signterms" data-id="${id}">توقيع العضو ✍</button>${m.phone?`<a class="btn wa sm" target="_blank" href="${waLink(m,termsText(m))}">إرسال الشروط نص</a>`:''}`}</div></div>
  <div class="actions" style="margin-top:6px;justify-content:space-between"><button class="btn red" data-act="quit" data-id="${id}" ${got?'disabled':''}>انسحاب</button><button class="btn" data-act="saveedit" data-id="${id}">حفظ</button></div>
  ${got?'<div class="mute" style="margin-top:8px">الانسحاب مسموح بس قبل ما تبدأ الجمعية (الشروط، خامساً).</div>':''}`);
 }
@@ -328,8 +458,19 @@ document.addEventListener('click',e=>{
   case 'pm':payIdx--;break;
   case 'pn':payIdx++;break;
   case 'paid':{const m=mem(id);(S.payments[i]=S.payments[i]||{})[id]={date:iso(new Date()),no:S.seq++,amount:due(m)};break}
-  case 'unpay':delete S.payments[i][id];if(S.paidOut[i]&&!allPaid(i))S.paidOut[i]=false;break;
-  case 'out':if(!S.paidOut[i]&&!allPaid(i))return;S.paidOut[i]=!S.paidOut[i];break;
+  case 'unpay':delete S.payments[i][id];if(S.paidOut[i]&&!allPaid(i)){S.paidOut[i]=false;delete S.outSig[i]}break;
+  case 'out':if(S.paidOut[i]){showOutDone(i);return}if(!allPaid(i))return;showPayout(i,0);return;
+  case 'saveout':{const k=+t.dataset.k,sg=padData();if(!sg)return;const rid=recips(i)[k];(S.outSig[i]=S.outSig[i]||{})[rid]={sig:sg,date:iso(new Date())};if(k+1<recips(i).length){save();showPayout(i,k+1);return}S.paidOut[i]=true;save();render();showOutDone(i);return}
+  case 'unout':S.paidOut[i]=false;delete S.outSig[i];close();break;
+  case 'pdf':makeDoc(t.dataset.kind,id,i);return;
+  case 'sharepdf':sharePdf();return;
+  case 'dlpdf':dlPdf();return;
+  case 'padclear':{const c=$('#pad');if(c){c.getContext('2d').clearRect(0,0,c.width,c.height);c.dirty=false}return}
+  case 'signterms':{const m=mem(id);if($('#eName')){m.name=$('#eName').value.trim()||m.name;m.phone=$('#ePhone').value.trim();save()}showSignTerms(id);return}
+  case 'savesig':{const sg=padData();if(!sg)return;const m=mem(id);m.sig=sg;m.agreed=iso(new Date());save();render();makeDoc('terms',id);return}
+  case 'unagree':{const m=mem(id);m.agreed='';m.sig='';save();render();showEdit(id);return}
+  case 'mgrsig':showMgrSig();return;
+  case 'savemgr':{const sg=padData();if(!sg)return;S.mgrSig=sg;close();break}
   case 'rcpt':showReceipt(id,i);return;
   case 'terms':showTerms();return;
   case 'print':try{print()}catch(_){}return;
@@ -342,10 +483,9 @@ document.addEventListener('click',e=>{
   case 'sh-':{const m=mem(id);if(m.shares>0.5&&!hasReceived(id)){m.shares-=0.5;syncMonths()}break}
   case 'log':showLog(id);return;
   case 'edit':showEdit(id);return;
-  case 'agree':{const m=mem(id);m.name=$('#eName').value.trim()||m.name;m.phone=$('#ePhone').value.trim();m.agreed=m.agreed?'':iso(new Date());save();render();showEdit(id);return}
   case 'saveedit':{const m=mem(id);m.name=$('#eName').value.trim()||m.name;m.phone=$('#ePhone').value.trim();close();break}
   case 'quit':if(started())return;showQuit(id);return;
-  case 'quitsub':{const n=$('#qName').value.trim();if(!n){$('#qName').focus();return}const m=mem(id);m.name=n;m.phone=$('#qPhone').value.trim();m.agreed='';close();break}
+  case 'quitsub':{const n=$('#qName').value.trim();if(!n){$('#qName').focus();return}const m=mem(id);m.name=n;m.phone=$('#qPhone').value.trim();m.agreed='';m.sig='';close();break}
   case 'quitno':confirmSheet(`بينشال ${esc(mem(id).name)} وتنقص أسهم الجمعية، وتقصر مدتها. دفعاته السابقة تبقى في النسخة الاحتياطية بس.`,'del',id);return;
   case 'del':S.members=S.members.filter(m=>m.id!==id);for(const k in S.payments)delete S.payments[k][id];syncMonths();close();break;
   case 'saveset':S.name=$('#sName').value.trim()||'جمعيتي';S.amount=Math.max(1,+$('#sAmt').value||1);S.day=Math.min(27,Math.max(1,+$('#sDay').value||5));S.payDay=Math.min(28,Math.max(S.day+1,+$('#sPay').value||S.day+1));S.manager=$('#sMgr').value.trim();if($('#sStart').value)S.start=$('#sStart').value;save();render();okSheet('تم الحفظ ✓');return;

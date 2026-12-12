@@ -141,6 +141,7 @@ const recips=i=>{const p=S.months[i]||[];return p[0]&&p[0]===p[1]?[p[0]]:p.filte
 const recipNames=i=>recips(i).map(id=>mem(id)?.name||'—').join(' + ')||'—';
 const isSplit=i=>{const p=S.months[i]||[];return p[0]!==p[1]};
 const openHalf=()=>S.months.some(p=>!p[1]);
+const started=()=>{const[y,m]=S.start.split('-').map(Number);return today()>=new Date(y,m-1,1)};
 const hasReceived=id=>S.months.some((p,k)=>S.paidOut[k]&&p.includes(id));
 const monthsOf=id=>S.months.map((p,k)=>p.includes(id)?k:-1).filter(k=>k>=0);
 const collected=i=>Object.values(S.payments[i]||{}).reduce((a,x)=>a+x.amount,0);
@@ -181,8 +182,8 @@ function termsSections(){
  ['رابعاً: التأخير',[
   `إذا ما دفعت لين يوم ${S.day} من الشهر، تعتبر متأخر ويوصلك تذكير على الواتساب.`]],
  ['خامساً: الانسحاب',[
-  `إذا تبي تنسحب وبعدك ما استلمت، لازم بديل مكانك ويوافق عليه المدير. وإذا ما لقى بديل، ينشال سهمه وينقص عدد أسهم الجمعية، فتقل قيمة القبضة وتقصر مدة الجمعية بنفس العدد (مثلاً لو صارت ${Math.max(n-1,1)} أسهم، تصير القبضة ${money(Math.max(n-1,1)*S.amount)} والمدة ${Math.max(n-1,1)} شهور).`,
-  'ما تقدر تنسحب بعد ما تستلم.']],
+  `الانسحاب مسموح بس قبل ما تبدأ الجمعية (${fmtM(0)})، ولازم بديل مكانك ويوافق عليه المدير. وإذا ما لقى بديل، ينشال سهمه وينقص عدد أسهم الجمعية، فتقل قيمة القبضة وتقصر مدة الجمعية بنفس العدد (مثلاً لو صارت ${Math.max(n-1,1)} أسهم، تصير القبضة ${money(Math.max(n-1,1)*S.amount)} والمدة ${Math.max(n-1,1)} شهور).`,
+  'ما تقدر تنسحب بعد ما تبدأ الجمعية.']],
  ['سادساً: الإدارة والوضوح',[
   'المدير يسجّل كل دفعة وكل استلام، وأي عضو يبي سجله يرسله له.',
   'أي خلاف نحله بيننا بالتراضي.']],
@@ -302,17 +303,17 @@ function showLog(id){
  <div class="list" style="margin-top:8px">${rows||'<div class="empty">رتّب الجدول أول</div>'}</div>`);
 }
 function showEdit(id){
- const m=mem(id),got=hasReceived(id);
+ const m=mem(id),got=started();
  sheet(`<div class="row between"><h2 style="margin:0">${esc(m.name)}</h2><button class="btn icon" data-act="close" aria-label="إغلاق">✕</button></div>
  <label for="eName">الاسم</label><input id="eName" value="${esc(m.name)}"><label for="ePhone">رقم الواتساب</label><input id="ePhone" inputmode="tel" value="${esc(m.phone||'')}">
  <div class="card" style="margin-top:14px"><div class="row between"><div><b>الشروط والأحكام</b><div class="mute">${m.agreed?`وقّع ${fmtD(parseIso(m.agreed))}`:'ما وقّع للحين'}</div></div><button class="btn sm ${m.agreed?'sec':''}" data-act="agree" data-id="${id}">${m.agreed?'إلغاء التوقيع':'وقّع ✓'}</button></div>
  ${m.phone?`<div style="margin-top:10px"><a class="btn wa sm" target="_blank" href="${waLink(m,termsText(m))}">إرسال الشروط له</a></div>`:''}</div>
  <div class="actions" style="margin-top:6px;justify-content:space-between"><button class="btn red" data-act="quit" data-id="${id}" ${got?'disabled':''}>انسحاب</button><button class="btn" data-act="saveedit" data-id="${id}">حفظ</button></div>
- ${got?'<div class="mute" style="margin-top:8px">ما يقدر ينسحب بعد ما استلم (الشروط، خامساً).</div>':''}`);
+ ${got?'<div class="mute" style="margin-top:8px">الانسحاب مسموح بس قبل ما تبدأ الجمعية (الشروط، خامساً).</div>':''}`);
 }
 function showQuit(id){
  const m=mem(id),n=totalShares()-m.shares;
- sheet(`<h2>انسحاب ${esc(m.name)}</h2><p class="mute">حسب الشروط: لازم بديل يوافق عليه المدير. وإذا ما فيه بديل، ينشال سهمه وتصير الجمعية ${n} أسهم، والقبضة ${money(n*S.amount)}.</p>
+ sheet(`<h2>انسحاب ${esc(m.name)}</h2><p class="mute">الجمعية بعدها ما بدأت. حسب الشروط: لازم بديل يوافق عليه المدير. وإذا ما فيه بديل، ينشال سهمه وتصير الجمعية ${n} أسهم، والقبضة ${money(n*S.amount)}.</p>
  <label for="qName">اسم البديل</label><input id="qName" placeholder="اتركه فاضي إذا ما فيه بديل"><label for="qPhone">رقم واتساب البديل</label><input id="qPhone" inputmode="tel">
  <div class="actions" style="margin-top:14px"><button class="btn icon" data-act="close">إلغاء</button><button class="btn red" data-act="quitno" data-id="${id}">بدون بديل</button><button class="btn" data-act="quitsub" data-id="${id}">البديل ياخذ مكانه</button></div>`);
 }
@@ -343,7 +344,7 @@ document.addEventListener('click',e=>{
   case 'edit':showEdit(id);return;
   case 'agree':{const m=mem(id);m.name=$('#eName').value.trim()||m.name;m.phone=$('#ePhone').value.trim();m.agreed=m.agreed?'':iso(new Date());save();render();showEdit(id);return}
   case 'saveedit':{const m=mem(id);m.name=$('#eName').value.trim()||m.name;m.phone=$('#ePhone').value.trim();close();break}
-  case 'quit':if(hasReceived(id))return;showQuit(id);return;
+  case 'quit':if(started())return;showQuit(id);return;
   case 'quitsub':{const n=$('#qName').value.trim();if(!n){$('#qName').focus();return}const m=mem(id);m.name=n;m.phone=$('#qPhone').value.trim();m.agreed='';close();break}
   case 'quitno':confirmSheet(`بينشال ${esc(mem(id).name)} وتنقص أسهم الجمعية، وتقصر مدتها. دفعاته السابقة تبقى في النسخة الاحتياطية بس.`,'del',id);return;
   case 'del':S.members=S.members.filter(m=>m.id!==id);for(const k in S.payments)delete S.payments[k][id];syncMonths();close();break;

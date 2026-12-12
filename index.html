@@ -4,71 +4,104 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>جمعيتي</title>
-<meta name="claude:search" content="تطبيق جوال لإدارة جمعية مالية خاصة بنظام الأسهم. مسؤول الجمعية يضيف الأعضاء وعدد أسهم كل عضو، ويرتب جدول القبض، ويسجل الدفعات الشهرية ويصدر إيصالات، وفيه الشروط والأحكام وتوقيع الأعضاء وأنصاف الأسهم. فيه قائمة المتأخرين وتذكير على واتساب. واجهة عربية خضراء بتبويبات سفلية، تشبه تطبيقات الدفعات والمحافظ.">
-<meta name="theme-color" content="#0f5c4d">
+<meta name="claude:search" content="تطبيق جوال لإدارة جمعية مالية خاصة بنظام الأسهم. مسؤول الجمعية يضيف الأعضاء وعدد أسهم كل عضو، ويرتب جدول الاستلام، ويسجل الدفعات الشهرية ويصدر إيصالات، وفيه الشروط والأحكام وتوقيع الأعضاء وأنصاف الأسهم. فيه قائمة المتأخرين وتذكير على واتساب. واجهة عربية خضراء بتبويبات سفلية، تشبه تطبيقات الدفعات والمحافظ.">
+<meta name="theme-color" content="#0b3d33">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.svg">
 <link rel="apple-touch-icon" href="icon.svg">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="جمعيتي">
 <style>
-:root{--bg:#f4f1ea;--card:#fff;--ink:#1d2a26;--mute:#6b7772;--pri:#0f5c4d;--pri2:#e3efe9;--gold:#b8893b;--red:#b3402f;--red2:#f8e4e0;--line:#e4dfd4;--r:16px}
+@font-face{font-family:Tajawal;font-weight:400;font-display:swap;src:url(fonts/tajawal-ar-400.woff2) format('woff2')}
+@font-face{font-family:Tajawal;font-weight:500;font-display:swap;src:url(fonts/tajawal-ar-500.woff2) format('woff2')}
+@font-face{font-family:Tajawal;font-weight:700;font-display:swap;src:url(fonts/tajawal-ar-700.woff2) format('woff2')}
+@font-face{font-family:Tajawal;font-weight:800;font-display:swap;src:url(fonts/tajawal-ar-800.woff2) format('woff2')}
+@font-face{font-family:Tajawal;font-weight:400;font-display:swap;src:url(fonts/tajawal-la-400.woff2) format('woff2');unicode-range:U+0000-00FF}
+@font-face{font-family:Tajawal;font-weight:500;font-display:swap;src:url(fonts/tajawal-la-500.woff2) format('woff2');unicode-range:U+0000-00FF}
+@font-face{font-family:Tajawal;font-weight:700;font-display:swap;src:url(fonts/tajawal-la-700.woff2) format('woff2');unicode-range:U+0000-00FF}
+@font-face{font-family:Tajawal;font-weight:800;font-display:swap;src:url(fonts/tajawal-la-800.woff2) format('woff2');unicode-range:U+0000-00FF}
+:root{--bg:#f3f1ec;--card:#fff;--ink:#14231f;--mute:#76817c;--pri:#0b3d33;--pri-m:#11564a;--pri2:#e6efeb;--gold:#c9a35a;--gold-d:#8f6a26;--gold2:#f7efdf;--red:#b4432f;--red2:#fbebe7;--line:#ebe7de;--r:20px;--sh:0 1px 2px rgba(16,40,34,.04),0 6px 20px rgba(16,40,34,.06)}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;background:var(--bg);color:var(--ink);font-family:"SF Arabic","Geeza Pro","Segoe UI",Tahoma,sans-serif;font-size:16px}
-header{background:var(--pri);color:#fff;padding:calc(18px + env(safe-area-inset-top)) 20px 22px;border-radius:0 0 24px 24px}
-header h1{margin:0;font-size:22px}
-header p{margin:4px 0 0;opacity:.8;font-size:14px}
-main{padding:16px 16px 110px;max-width:640px;margin:0 auto}
-nav{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid var(--line);display:flex;justify-content:space-around;padding:8px 4px calc(8px + env(safe-area-inset-bottom));z-index:5}
-nav button{flex:1;border:0;background:none;font:inherit;font-size:12px;color:var(--mute);display:flex;flex-direction:column;align-items:center;gap:3px;padding:4px 0}
-nav button svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.8}
-nav button.on{color:var(--pri);font-weight:700}
-.card{background:var(--card);border-radius:var(--r);padding:16px;margin-bottom:12px;border:1px solid var(--line)}
-.card h2{margin:0 0 10px;font-size:17px}
+html,body{margin:0;background:var(--bg);color:var(--ink);font-family:Tajawal,"SF Arabic","Geeza Pro","Segoe UI",Tahoma,sans-serif;font-size:16px;-webkit-font-smoothing:antialiased}
+b,.big,.name,.stat b,.num{font-variant-numeric:tabular-nums}
+header{position:relative;overflow:hidden;background:radial-gradient(130% 120% at 100% 0%,#14614f 0%,var(--pri) 55%,#062a23 100%);color:#fff;padding:calc(22px + env(safe-area-inset-top)) 22px 30px;border-radius:0 0 28px 28px}
+header::before{content:"";position:absolute;inset:0;opacity:.08;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='80'%3E%3Cpath d='M40 6l9 25 25 9-25 9-9 25-9-25-25-9 25-9z' fill='none' stroke='%23e6c27a' stroke-width='1.2'/%3E%3C/svg%3E")}
+header::after{content:"";position:absolute;left:22px;right:22px;bottom:0;height:3px;border-radius:3px;background:linear-gradient(90deg,transparent,var(--gold),transparent);opacity:.7}
+header h1{position:relative;margin:0;font-size:25px;font-weight:800;letter-spacing:-.2px}
+header p{position:relative;margin:6px 0 0;color:#bcd3ca;font-size:14px}
+.brand{position:relative;display:flex;align-items:center;gap:8px;color:var(--gold);font-size:12px;font-weight:700;letter-spacing:.4px;margin-bottom:8px}
+.brand i{width:18px;height:1.5px;background:var(--gold)}
+main{padding:18px 16px 120px;max-width:640px;margin:0 auto}
+nav{position:fixed;bottom:calc(12px + env(safe-area-inset-bottom));left:12px;right:12px;max-width:616px;margin:0 auto;background:rgba(255,255,255,.92);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);border:1px solid rgba(11,61,51,.08);border-radius:22px;box-shadow:0 10px 30px rgba(11,61,51,.16);display:flex;justify-content:space-around;padding:6px;z-index:5}
+nav button{flex:1;border:0;background:none;font:inherit;font-size:11px;font-weight:500;color:var(--mute);display:flex;flex-direction:column;align-items:center;gap:3px;padding:7px 0 6px;border-radius:16px;transition:background .2s,color .2s}
+nav button svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.7}
+nav button.on{color:var(--pri);background:var(--pri2);font-weight:800}
+.card{background:var(--card);border-radius:var(--r);padding:18px;margin-bottom:14px;box-shadow:var(--sh);border:1px solid rgba(11,61,51,.04)}
+.card h2{margin:0 0 12px;font-size:17px;font-weight:800}
+.sec-t{display:flex;align-items:center;justify-content:space-between;margin:22px 4px 10px;font-size:13px;font-weight:800;color:var(--mute)}
+.hero{background:radial-gradient(120% 140% at 100% 0%,#14614f 0%,var(--pri) 60%,#072d26 100%);color:#fff;border:0;box-shadow:0 14px 34px rgba(11,61,51,.28);margin-top:-46px;position:relative}
+.hero .mute{color:#a9c4b9}
+.hero .amt{font-size:38px;font-weight:800;line-height:1.1;background:linear-gradient(180deg,#fbe7b5,#e0b867 60%,#c09042);-webkit-background-clip:text;background-clip:text;color:transparent}
+.hero .bar{background:rgba(255,255,255,.12)}
+.hero .bar i{background:linear-gradient(90deg,#e0b867,#fbe7b5)}
+.hero .btn{background:linear-gradient(180deg,#f3d48f,#d5a94f);color:#0b2e27}
+.hero .chip{background:rgba(255,255,255,.12);color:#f0d59c}
+.hero .av{background:rgba(255,255,255,.14);color:#f0d59c}
 .big{font-size:28px;font-weight:800;margin:2px 0}
 .mute{color:var(--mute);font-size:14px}
-.row{display:flex;align-items:center;gap:10px}
+.row{display:flex;align-items:center;gap:12px}
 .between{justify-content:space-between}
 .grow{flex:1;min-width:0}
-.bar{height:10px;background:var(--pri2);border-radius:9px;overflow:hidden;margin:10px 0 6px}
-.bar i{display:block;height:100%;background:var(--pri);border-radius:9px}
-.chip{display:inline-block;font-size:12px;padding:3px 9px;border-radius:20px;background:var(--pri2);color:var(--pri);font-weight:700;white-space:nowrap}
+.bar{height:8px;background:var(--pri2);border-radius:9px;overflow:hidden;margin:14px 0 8px}
+.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--pri-m),var(--pri));border-radius:9px;transition:width .4s}
+.chip{display:inline-block;font-size:12px;padding:4px 10px;border-radius:20px;background:var(--pri2);color:var(--pri);font-weight:700;white-space:nowrap}
 .chip.red{background:var(--red2);color:var(--red)}
-.chip.gold{background:#f6ecd9;color:#8a6420}
-.chip.gray{background:#eee;color:#777}
-.btn{border:0;border-radius:12px;padding:10px 14px;font:inherit;font-size:14px;font-weight:700;background:var(--pri);color:#fff;cursor:pointer}
+.chip.gold{background:var(--gold2);color:var(--gold-d)}
+.chip.gray{background:#f0eee9;color:#7d827f}
+.btn{white-space:nowrap;border:0;border-radius:14px;padding:11px 16px;font:inherit;font-size:14px;font-weight:700;background:var(--pri);color:#fff;cursor:pointer;transition:transform .1s,opacity .2s;display:inline-flex;align-items:center;justify-content:center;gap:6px}
+.btn:active{transform:scale(.97)}
 .btn.sec{background:var(--pri2);color:var(--pri)}
 .btn.red{background:var(--red2);color:var(--red)}
-.btn.wa{background:#25d366;color:#fff;text-decoration:none;display:inline-block}
-.btn.sm{padding:7px 10px;font-size:13px;border-radius:10px}
-.btn.icon{padding:6px 10px;background:#f1eee6;color:var(--ink)}
+.btn.wa{background:#1fae5b;color:#fff;text-decoration:none}
+.btn.sm{padding:8px 12px;font-size:13px;border-radius:11px}
+.btn.icon{padding:7px 11px;background:#f2f0eb;color:var(--ink)}
+.btn.block{width:100%;padding:13px}
 .btn:disabled{opacity:.35}
 h3{font-weight:800}
-.list .item{display:flex;align-items:center;gap:10px;padding:12px 0;border-bottom:1px solid var(--line)}
-.list .item:last-child{border-bottom:0}
-.name{font-weight:700}
-.av{width:38px;height:38px;border-radius:50%;background:var(--pri2);color:var(--pri);display:flex;align-items:center;justify-content:center;font-weight:800;flex:none}
-.av.cur{background:var(--gold);color:#fff}
-label{display:block;font-size:13px;color:var(--mute);margin:10px 0 4px}
-input{width:100%;padding:11px 12px;border:1px solid var(--line);border-radius:12px;font:inherit;background:#fbfaf7}
+.list .item{display:flex;align-items:center;gap:12px;padding:13px 0;border-bottom:1px solid var(--line)}
+.list .item:first-child{padding-top:2px}
+.list .item:last-child{border-bottom:0;padding-bottom:2px}
+.name{font-weight:700;font-size:15.5px}
+.av{width:42px;height:42px;border-radius:14px;background:var(--pri2);color:var(--pri);display:flex;align-items:center;justify-content:center;font-weight:800;flex:none;font-size:16px}
+.av.cur{background:linear-gradient(180deg,#e9c77f,#c9a35a);color:#fff}
+label{display:block;font-size:13px;font-weight:500;color:var(--mute);margin:12px 0 6px}
+input{width:100%;padding:12px 14px;border:1.5px solid var(--line);border-radius:14px;font:inherit;background:#faf9f6;color:var(--ink);transition:border-color .2s,box-shadow .2s}
+input:focus{outline:0;border-color:var(--pri-m);box-shadow:0 0 0 4px rgba(17,86,74,.1);background:#fff}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.actions{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
 .empty{text-align:center;padding:30px 10px;color:var(--mute)}
-.monthnav{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
-.monthnav b{font-size:18px}
-#modal{position:fixed;inset:0;background:rgba(20,30,27,.45);display:none;align-items:flex-end;justify-content:center;z-index:10}
-#modal.open{display:flex}
-.sheet{background:#fff;width:100%;max-width:640px;border-radius:22px 22px 0 0;padding:20px 18px calc(20px + env(safe-area-inset-bottom));max-height:88vh;overflow:auto}
-.receipt{border:2px dashed var(--line);border-radius:14px;padding:16px;margin:10px 0;line-height:1.9}
+.monthnav{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;background:#fff;border-radius:18px;padding:8px;box-shadow:var(--sh)}
+.monthnav b{font-size:17px}
+#modal{position:fixed;inset:0;background:rgba(8,24,20,.42);-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px);display:none;align-items:flex-end;justify-content:center;z-index:10}
+#modal.open{display:flex;animation:fade .2s}
+.sheet{background:#fff;width:100%;max-width:640px;border-radius:26px 26px 0 0;padding:26px 20px calc(22px + env(safe-area-inset-bottom));max-height:90vh;overflow:auto;position:relative;animation:up .25s cubic-bezier(.2,.8,.2,1)}
+.sheet::before{content:"";position:absolute;top:9px;left:50%;width:40px;height:5px;margin-left:-20px;border-radius:5px;background:#e2ded5}
+.sheet h2{font-size:19px;font-weight:800}
+@keyframes up{from{transform:translateY(40px);opacity:.6}to{transform:none;opacity:1}}
+@keyframes fade{from{opacity:0}to{opacity:1}}
+.receipt{border:1.5px dashed #d9d2c2;border-radius:16px;padding:16px;margin:12px 0;line-height:1.9;background:#fcfbf8}
 .receipt .t{text-align:center;font-weight:800;font-size:18px;color:var(--pri)}
-.stat{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
-.stat div{background:#f7f5ef;border-radius:12px;padding:10px;text-align:center}
-.stat b{display:block;font-size:18px}
+.stat{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:4px}
+.stat div{background:#f7f5f0;border-radius:14px;padding:12px 8px;text-align:center}
+.stat b{display:block;font-size:17px;font-weight:800;color:var(--pri);margin-bottom:2px}
+.stat .mute{font-size:12px}
+.warn{background:#fff8ea;border:1px solid #f1dfb6}
+details summary{list-style:none}details summary::-webkit-details-marker{display:none}
 @media print{header,nav,.noprint{display:none!important}#modal{position:static;background:none;display:block}.sheet{max-height:none}main{display:none}}
 </style>
 </head>
 <body>
-<header><h1 id="title">جمعيتي</h1><p id="sub"></p></header>
+<header><div class="brand"><i></i>إدارة الجمعية</div><h1 id="title">جمعيتي</h1><p id="sub"></p></header>
 <main id="view"></main>
 <nav id="nav"></nav>
 <div id="modal"><div class="sheet" id="sheet"></div></div>
@@ -77,7 +110,7 @@ const KEY='jamiya-v1';
 const NAV=[
  ['home','الرئيسية','<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>'],
  ['pay','الدفعات','<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M7 15h4"/>'],
- ['sched','جدول القبض','<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>'],
+ ['sched','جدول الاستلام','<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>'],
  ['mem','الأعضاء','<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><circle cx="17" cy="9" r="2.5"/><path d="M17 14c2.3 0 4 1.5 4.5 4"/>'],
  ['set','الإعدادات','<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>']
 ];
@@ -163,7 +196,7 @@ function termsSections(){
  return [
  ['ملخص الجمعية',[
   `عدد الأسهم: ${n} · قيمة السهم: ${money(S.amount)} كل شهر`,
-  `القبضة: ${money(pot())} · مدة الجمعية: ${S.months.length} شهور`,
+  `مبلغ الاستلام: ${money(pot())} · مدة الجمعية: ${S.months.length} شهور`,
   `تبدأ في: ${fmtM(0)}`,
   `الدفع من يوم 1 إلى يوم ${S.day} من كل شهر، والتسليم يوم ${S.payDay}`,
   'طريقة الدفع: تحويل أو كاش لمسؤول الجمعية، وكل دفعة لها إيصال',
@@ -177,23 +210,23 @@ function termsSections(){
   'تدفع القسط قبل الموعد المكتوب فوق، ويوصلك إيصال برقم على الواتساب.',
   'الإلتزام بالدفع كل شهر لين تخلص الجمعية، سواء استلمت أو بعدك ما استلمت.']],
  ['ثالثاً: ترتيب الاستلام',[
-  'نتفق على ترتيب القبض قبل ما تبدأ الجمعية، ويوصل الجدول لكل الأعضاء.',
+  'نتفق على ترتيب الاستلام قبل ما تبدأ الجمعية، ويوصل الجدول لكل الأعضاء.',
   'إذا تبي تبدّل دورك مع حد، يصير لو الاثنين موافقين وتبلّغون مسؤول الجمعية قبلها بأسبوع على الأقل.',
   'يتم تسليم الجمعية بعد ما يكمل دفع الكل لذاك الشهر.']],
  ['رابعاً: التأخير',[
   `إذا ما دفعت لين يوم ${S.day} من الشهر، تعتبر متأخر ويوصلك تذكير على الواتساب.`]],
  ['خامساً: الانسحاب',[
-  `الانسحاب مسموح بس قبل ما تبدأ الجمعية (${fmtM(0)})، ولازم بديل مكانك ويوافق عليه مسؤول الجمعية. وإذا ما لقى بديل، ينشال سهمه وينقص عدد أسهم الجمعية، فتقل قيمة القبضة وتقصر مدة الجمعية بنفس العدد (مثلاً لو صارت ${Math.max(n-1,1)} أسهم، تصير القبضة ${money(Math.max(n-1,1)*S.amount)} والمدة ${Math.max(n-1,1)} شهور).`,
+  `الانسحاب مسموح بس قبل ما تبدأ الجمعية (${fmtM(0)})، ولازم بديل مكانك ويوافق عليه مسؤول الجمعية. وإذا ما لقى بديل، ينشال سهمه وينقص عدد أسهم الجمعية، فتقل مبلغ الاستلام وتقصر مدة الجمعية بنفس العدد (مثلاً لو صارت ${Math.max(n-1,1)} أسهم، تصير مبلغ الاستلام ${money(Math.max(n-1,1)*S.amount)} والمدة ${Math.max(n-1,1)} شهور).`,
   'ما تقدر تنسحب بعد ما تبدأ الجمعية.']],
  ['سادساً: الإدارة والوضوح',[
   'مسؤول الجمعية يسجّل كل دفعة وكل استلام، وأي عضو يبي سجله يرسله له.',
   'أي خلاف نحله بيننا بالتراضي.']],
  ['إقرار العضو',[
-  'أنا الموقّع قريت الشروط ووافقت عليها، وألتزم أدفع القسط كل شهر لين تخلص الجمعية، وأي مبلغ يظل علي بعد ما آخذ قبضتي يعتبر دين في ذمتي لباقي الأعضاء.']]
+  'أنا الموقّع قريت الشروط ووافقت عليها، وألتزم أدفع القسط كل شهر لين تخلص الجمعية، وأي مبلغ يظل علي بعد ما أستلم مبلغي يعتبر دين في ذمتي لباقي الأعضاء.']]
  ];
 }
 function termsText(m){
- const head=`شروط وأحكام جمعية «${S.name}»`+(m?`\nالعضو: ${m.name} · ${shareTxt(m.shares)} · القسط ${money(due(m))}${monthsOf(m.id).length?`\nشهر القبض: ${monthsOf(m.id).map(fmtM).join('، ')}`:''}`:'');
+ const head=`شروط وأحكام جمعية «${S.name}»`+(m?`\nالعضو: ${m.name} · ${shareTxt(m.shares)} · القسط ${money(due(m))}${monthsOf(m.id).length?`\nشهر الاستلام: ${monthsOf(m.id).map(fmtM).join('، ')}`:''}`:'');
  return head+'\n\n'+termsSections().map(([t,l])=>`*${t}*\n`+l.map((x,k)=>t==='ملخص الجمعية'?`• ${x}`:`${k+1}. ${x}`).join('\n')).join('\n\n')+(m?'\n\nإذا موافق على الشروط، رد بكلمة «موافق».':'');
 }
 function termsHtml(){return termsSections().map(([t,l])=>`<h3 style="margin:16px 0 6px;font-size:16px;color:var(--pri)">${esc(t)}</h3>`+(t==='ملخص الجمعية'?`<ul style="margin:0;padding-inline-start:20px;line-height:1.9">${l.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:`<ol style="margin:0;padding-inline-start:20px;line-height:1.9">${l.map(x=>`<li>${esc(x)}</li>`).join('')}</ol>`)).join('')}
@@ -218,7 +251,7 @@ function padData(){
 }
 const loadImg=src=>new Promise(r=>{if(!src)return r(null);const im=new Image();im.onload=()=>r(im);im.onerror=()=>r(null);im.src=src});
 
-const PW=1240,PH=1754,MX=110,FF='"Geeza Pro","SF Arabic","Noto Naskh Arabic","Segoe UI",Tahoma,"DejaVu Sans",sans-serif';
+const PW=1240,PH=1754,MX=110,FF='Tajawal,"Geeza Pro","SF Arabic","Noto Naskh Arabic","Segoe UI",Tahoma,"DejaVu Sans",sans-serif';
 class Doc{
  constructor(){this.pages=[];this.add()}
  add(){const c=document.createElement('canvas');c.width=PW;c.height=PH;const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,PW,PH);x.fillStyle='#0f5c4d';x.fillRect(0,0,PW,16);x.fillStyle='#b8893b';x.fillRect(0,16,PW,5);try{x.direction='rtl'}catch(_){}x.textBaseline='middle';this.c=c;this.x=x;this.pages.push(c);this.y=90}
@@ -258,6 +291,7 @@ function pdfBlob(pages){
 }
 const outAmt=i=>isSplit(i)?pot()/2:pot();
 async function buildDoc(kind,id,i){
+ try{await Promise.all([500,700,800].map(w=>document.fonts.load(`${w} 30px Tajawal`)))}catch(_){}
  const m=mem(id),mg=await loadImg(S.mgrSig),D=new Doc(),mgr={label:'مسؤول الجمعية',img:mg,name:S.manager||'',empty:'لم يضف توقيعه'};
  let name='',label='';
  if(kind==='terms'){
@@ -275,7 +309,7 @@ async function buildDoc(kind,id,i){
  }else{
   const o=(S.outSig[i]||{})[id]||{},si=await loadImg(o.sig);label=`إيصال تسليم شهر ${fmtM(i)}`;name=`إيصال تسليم ${fmtM(i)} - ${m.name}.pdf`;
   D.title('إيصال تسليم مبلغ الجمعية',`شهر ${fmtM(i)} · الدور ${i+1} من ${S.months.length}`);
-  D.text(`أقر أنا ${m.name} بأني استلمت من مسؤول جمعية «${S.name}» مبلغ ${money(outAmt(i))}، وهو قبضتي لشهر ${fmtM(i)}، وألتزم أكمّل دفع الأقساط الشهرية لين تخلص الجمعية.`,{sz:30,lh:1.8,gap:24});
+  D.text(`أقر أنا ${m.name} بأني استلمت من مسؤول جمعية «${S.name}» مبلغ ${money(outAmt(i))}، وهو مبلغ استلامي لشهر ${fmtM(i)}، وألتزم أكمّل دفع الأقساط الشهرية لين تخلص الجمعية.`,{sz:30,lh:1.8,gap:24});
   D.table([['المستلم',m.name],['الشهر',fmtM(i)],['المبلغ',money(outAmt(i))],['تاريخ التسليم',o.date?fmtD(parseIso(o.date)):'—']]);
   D.sigs([{label:'توقيع المستلم',img:si,name:m.name,date:o.date?fmtD(parseIso(o.date)):'',empty:'لم يوقّع'},mgr]);
  }
@@ -313,50 +347,50 @@ function showMgrSig(){
 }
 function showPayout(i,k){
  const ids=recips(i),id=ids[k],m=mem(id);if(!m)return;
- sheet(`<div class="row between"><h2 style="margin:0">تسليم قبضة ${fmtM(i)}</h2><button class="btn icon" data-act="close" aria-label="إغلاق">✕</button></div>
+ sheet(`<div class="row between"><h2 style="margin:0">تسليم مبلغ ${fmtM(i)}</h2><button class="btn icon" data-act="close" aria-label="إغلاق">✕</button></div>
  ${ids.length>1?`<div class="mute" style="margin-top:4px">المستلم ${k+1} من ${ids.length}</div>`:''}
- <div class="receipt" style="line-height:1.8">أقر أنا <b>${esc(m.name)}</b> بأني استلمت مبلغ <b>${money(outAmt(i))}</b>، وهو قبضتي لشهر ${fmtM(i)}، وألتزم أكمّل دفع الأقساط لين تخلص الجمعية.</div>
+ <div class="receipt" style="line-height:1.8">أقر أنا <b>${esc(m.name)}</b> بأني استلمت مبلغ <b>${money(outAmt(i))}</b>، وهو مبلغ استلامي لشهر ${fmtM(i)}، وألتزم أكمّل دفع الأقساط لين تخلص الجمعية.</div>
  <div class="mute">توقيع المستلم:</div>${sigPad()}
  <div class="actions" style="margin-top:14px"><button class="btn icon" data-act="close">إلغاء</button><button class="btn" data-act="saveout" data-i="${i}" data-k="${k}">تأكيد الاستلام</button></div>`);initPad();
 }
 function showOutDone(i){
  const ids=recips(i);
- sheet(`<div class="row between"><h2 style="margin:0">تم تسليم قبضة ${fmtM(i)} ✓</h2><button class="btn icon" data-act="close" aria-label="إغلاق">✕</button></div>
+ sheet(`<div class="row between"><h2 style="margin:0">تم تسليم مبلغ ${fmtM(i)} ✓</h2><button class="btn icon" data-act="close" aria-label="إغلاق">✕</button></div>
  <div class="list" style="margin-top:8px">${ids.map(id=>{const o=(S.outSig[i]||{})[id]||{};return `<div class="item"><div class="grow"><div class="name">${esc(mem(id)?.name||'—')}</div><div class="mute">${money(outAmt(i))}${o.date?' · '+fmtD(parseIso(o.date)):''}</div></div><button class="btn sm" data-act="pdf" data-kind="out" data-id="${id}" data-i="${i}">إيصال التسليم PDF</button></div>`}).join('')}</div>
  <div class="actions" style="margin-top:12px;justify-content:flex-start"><button class="btn red sm" data-act="unout" data-i="${i}">إلغاء التسليم</button></div>`);
 }
 
 function render(){
- $('#title').textContent=S.name;
+ $('#title').textContent=S.name;document.querySelector('header').style.paddingBottom=(tab==='home'&&S.members.length)?'64px':'';
  $('#sub').textContent=S.members.length?`${S.members.length} أعضاء · ${totalShares()} أسهم · السهم ${money(S.amount)} شهرياً`:'ابدأ بإضافة الأعضاء';
  $('#nav').innerHTML=NAV.map(([k,t,ic])=>`<button class="${tab===k?'on':''}" data-tab="${k}"><svg viewBox="0 0 24 24">${ic}</svg>${t}</button>`).join('');
  $('#view').innerHTML=({home:vHome,pay:vPay,sched:vSched,mem:vMem,set:vSet})[tab]();
 }
 
-function halfWarn(){return openHalf()?`<div class="card" style="background:#fff6e6;border-color:#f0d9a8"><b>فيه نص سهم بدون شريك.</b><div class="mute">أضف عضو بنص سهم ثاني عشان يكتمل الشهر، أو كمّل السهم.</div></div>`:''}
+function halfWarn(){return openHalf()?`<div class="card warn"><b>فيه نص سهم بدون شريك.</b><div class="mute">أضف عضو بنص سهم ثاني عشان يكتمل الشهر، أو كمّل السهم.</div></div>`:''}
 
 function vHome(){
- if(!S.members.length)return `<div class="card empty"><p>أهلاً! أضف أعضاء الجمعية وعدد أسهم كل واحد، وبعدها رتّب جدول القبض.</p><button class="btn" data-tab="set">١. الإعدادات</button> <button class="btn sec" data-tab="mem">٢. الأعضاء</button></div>`;
+ if(!S.members.length)return `<div class="card empty"><p>أهلاً! أضف أعضاء الجمعية وعدد أسهم كل واحد، وبعدها رتّب جدول الاستلام.</p><button class="btn" data-tab="set">١. الإعدادات</button> <button class="btn sec" data-tab="mem">٢. الأعضاء</button></div>`;
  const i=curIdx(),P=S.payments[i]||{};
  const got=collected(i),paidN=S.members.filter(m=>P[m.id]).length;
  const pct=pot()?Math.round(got/pot()*100):0;
  const late=lateList();
  const done=S.months.filter((_,k)=>S.paidOut[k]).length;
  const unsigned=S.members.filter(m=>!m.agreed).length;
- return `${halfWarn()}<div class="card">
-  <div class="row between"><h2>شهر ${fmtM(i)}</h2><span class="chip gold">الشهر ${i+1} من ${S.months.length}</span></div>
-  <div class="mute">المستلم هالشهر</div>
-  <div class="row" style="margin:6px 0 4px"><div class="av cur">${initial(recipNames(i))}</div><div class="grow"><div class="name">${esc(recipNames(i))}</div><div class="mute">${isSplit(i)?`كل واحد ${money(pot()/2)}`:`يستلم ${money(pot())}`} · التسليم ${fmtD(payoutDate(i))}</div></div>${S.paidOut[i]?'<span class="chip">تم التسليم</span>':''}</div>
+ return `<div class="card hero">
+  <div class="row between"><div class="mute">${fmtM(i)}</div><span class="chip">الشهر ${i+1} من ${S.months.length}</span></div>
+  <div class="mute" style="margin-top:14px">تم جمع</div>
+  <div class="row between" style="align-items:flex-end"><div class="amt">${money(got)}</div><div class="mute" style="padding-bottom:4px">من ${money(pot())}</div></div>
   <div class="bar"><i style="width:${pct}%"></i></div>
-  <div class="row between mute"><span>تم جمع ${money(got)} من ${money(pot())}</span><span>${paidN}/${S.members.length} دفعوا</span></div>
-  <div class="mute" style="margin-top:4px">الدفع من 1 إلى ${S.day} ${fmtM(i)}</div>
-  <div style="margin-top:12px"><button class="btn" data-act="gopay" data-i="${i}">تسجيل دفعات هالشهر</button></div>
- </div>
+  <div class="row between mute" style="font-size:13px"><span>${paidN} من ${S.members.length} دفعوا</span><span>الدفع من 1 إلى ${S.day}</span></div>
+  <div class="row" style="margin-top:16px;padding-top:14px;border-top:1px solid rgba(255,255,255,.1)"><div class="av">${initial(recipNames(i))}</div><div class="grow"><div class="mute" style="font-size:12px">المستلم هالشهر</div><div class="name">${esc(recipNames(i))}</div><div class="mute" style="font-size:13px">${isSplit(i)?`كل واحد ${money(pot()/2)}`:money(pot())} · ${fmtD(payoutDate(i))}</div></div>${S.paidOut[i]?'<span class="chip">تم التسليم</span>':''}</div>
+  <button class="btn block" style="margin-top:16px" data-act="gopay" data-i="${i}">تسجيل دفعات هالشهر</button>
+ </div>${halfWarn()}
  <div class="card"><div class="row between"><h2>المتأخرين</h2>${late.length?`<span class="chip red">${late.length}</span>`:''}</div>
-  ${late.length?`<div class="list">${late.map(({m,months})=>`<div class="item"><div class="av">${initial(m.name)}</div><div class="grow"><div class="name">${esc(m.name)}</div><div class="mute">${months.map(fmtM).join('، ')} · ${money(due(m)*months.length)}</div></div>${m.phone?`<a class="btn wa sm" target="_blank" href="${waLink(m,remindText(m,months[0]))}">تذكير</a>`:''}</div>`).join('')}</div>`:'<div class="mute">ما فيه أحد متأخر 👌</div>'}
+  ${late.length?`<div class="list">${late.map(({m,months})=>`<div class="item"><div class="av">${initial(m.name)}</div><div class="grow"><div class="name">${esc(m.name)}</div><div class="mute">${months.map(fmtM).join('، ')} · ${money(due(m)*months.length)}</div></div>${m.phone?`<a class="btn wa sm" target="_blank" href="${waLink(m,remindText(m,months[0]))}">تذكير</a>`:''}</div>`).join('')}</div>`:'<div class="mute">ما فيه أحد متأخر</div>'}
  </div>
  ${unsigned?`<div class="card"><div class="row between"><div><h2 style="margin:0">ما وقّعوا على الشروط</h2><div class="mute">${unsigned} من ${S.members.length} أعضاء</div></div><button class="btn sec sm" data-tab="mem">الأعضاء</button></div></div>`:''}
- <div class="card"><h2>نظرة عامة</h2><div class="stat"><div><b>${money(pot())}</b><span class="mute">قيمة القبضة</span></div><div><b>${done}/${S.months.length}</b><span class="mute">قبضات سُلّمت</span></div><div><b>${fmtM(Math.max(S.months.length-1,0))}</b><span class="mute">آخر شهر</span></div></div></div>`;
+ <div class="card"><h2>نظرة عامة</h2><div class="stat"><div><b>${money(pot())}</b><span class="mute">مبلغ الاستلام</span></div><div><b>${done}/${S.months.length}</b><span class="mute">استلامات تمت</span></div><div><b>${fmtM(Math.max(S.months.length-1,0))}</b><span class="mute">آخر شهر</span></div></div></div>`;
 }
 
 function vPay(){
@@ -368,7 +402,7 @@ function vPay(){
  <div class="card"><div class="row between"><div><div class="mute">المستلم</div><div class="name">${esc(recipNames(i))}</div></div><div style="text-align:left"><div class="mute">المجموع</div><div class="name">${money(got)} / ${money(pot())}</div></div></div>
   <div class="bar"><i style="width:${pot()?got/pot()*100:0}%"></i></div>
   <div class="mute">الدفع من 1 إلى ${S.day} · التسليم ${fmtD(payoutDate(i))}</div>
-  <div class="row between" style="margin-top:10px"><span class="mute">${S.paidOut[i]?'سُلّمت القبضة':ok?'اكتمل المبلغ، جاهزة للتسليم':`ما تتسلّم إلا بعد ما يدفع الكل (باقي ${left})`}</span><button class="btn sm ${S.paidOut[i]?'':'sec'}" data-act="out" data-i="${i}" ${!ok&&!S.paidOut[i]?'disabled':''}>${S.paidOut[i]?'✓ تم التسليم · الإيصال':'تأكيد التسليم'}</button></div>
+  <div class="row between" style="margin-top:10px"><span class="mute">${S.paidOut[i]?'تم تسليم المبلغ':ok?'اكتمل المبلغ، جاهزة للتسليم':`ما تتسلّم إلا بعد ما يدفع الكل (باقي ${left})`}</span><button class="btn sm ${S.paidOut[i]?'':'sec'}" data-act="out" data-i="${i}" ${!ok&&!S.paidOut[i]?'disabled':''}>${S.paidOut[i]?'✓ تم التسليم · الإيصال':'تأكيد التسليم'}</button></div>
  </div>
  <div class="card list">${S.members.map(m=>{const x=P[m.id],late=isLate(i,m.id);return `<div class="item"><div class="av">${initial(m.name)}</div><div class="grow"><div class="name">${esc(m.name)}</div><div class="mute">${money(due(m))} · ${shareTxt(m.shares)}</div>
   <div style="margin-top:4px">${x?`<span class="chip">دفع · إيصال ${x.no}</span>`:late?'<span class="chip red">متأخر</span>':'<span class="chip gray">لم يدفع</span>'}</div></div>
@@ -378,11 +412,11 @@ function vPay(){
 function vSched(){
  if(!S.months.length)return `<div class="card empty">أضف الأعضاء وأسهمهم، وبيطلع لك الجدول هنا.<br><br><button class="btn" data-tab="mem">الأعضاء</button></div>`;
  const ci=curIdx();
- return `${halfWarn()}<div class="card"><div class="mute">رتّب القبض ↑↓. كل شهر قبضة ${money(pot())}، وإذا الشهر لنصين كل واحد ياخذ ${money(pot()/2)}. التبديل بموافقة الطرفين وقبلها بأسبوع.</div>
+ return `${halfWarn()}<div class="card"><div class="mute">رتّب الاستلام ↑↓. كل شهر مبلغ الاستلام ${money(pot())}، وإذا الشهر لنصين كل واحد ياخذ ${money(pot()/2)}. التبديل بموافقة الطرفين وقبلها بأسبوع.</div>
  ${S.members.length?`<div style="margin-top:10px"><a class="btn wa sm" target="_blank" href="https://wa.me/?text=${encodeURIComponent(schedText())}">إرسال الجدول للأعضاء</a></div>`:''}</div>
  <div class="card list">${S.months.map((p,i)=>{const st=S.paidOut[i]?'<span class="chip">سُلّمت</span>':i===ci?'<span class="chip gold">الحالي</span>':i<ci?'<span class="chip red">لم تُسلّم</span>':'';return `<div class="item"><div class="av ${i===ci?'cur':''}">${i+1}</div><div class="grow"><div class="name">${esc(recipNames(i))}${isSplit(i)?' <span class="chip gray">نص + نص</span>':''}</div><div class="mute">${fmtM(i)} · يوم ${S.payDay} ${st}</div></div><div class="actions"><button class="btn icon sm" data-act="up" data-i="${i}" aria-label="لفوق" ${i===0||S.paidOut[i]||S.paidOut[i-1]?'disabled':''}>↑</button><button class="btn icon sm" data-act="down" data-i="${i}" aria-label="لتحت" ${i===S.months.length-1||S.paidOut[i]||S.paidOut[i+1]?'disabled':''}>↓</button></div></div>`}).join('')}</div>`;
 }
-function schedText(){return `جدول قبض جمعية «${S.name}» (القبضة ${money(pot())})\n`+S.months.map((_,i)=>`${i+1}. ${fmtM(i)}: ${recipNames(i)}${isSplit(i)?' (نص لكل واحد)':''}`).join('\n')}
+function schedText(){return `جدول استلام جمعية «${S.name}» (مبلغ الاستلام ${money(pot())})\n`+S.months.map((_,i)=>`${i+1}. ${fmtM(i)}: ${recipNames(i)}${isSplit(i)?' (نص لكل واحد)':''}`).join('\n')}
 
 function vMem(){
  return `${halfWarn()}<div class="card"><h2>إضافة عضو</h2>
@@ -390,8 +424,8 @@ function vMem(){
   <div class="grid2"><div><label for="mPhone">رقم الواتساب</label><input id="mPhone" inputmode="tel" placeholder="05xxxxxxxx"></div><div><label for="mShares">عدد الأسهم</label><input id="mShares" type="number" min="0.5" step="0.5" value="1" inputmode="decimal"></div></div>
   <div class="mute" style="margin-top:6px">نص سهم = 0.5 (${money(S.amount/2)} شهرياً)</div>
   <div style="margin-top:12px"><button class="btn" data-act="add">إضافة</button></div></div>
- <div class="card list">${S.members.length?S.members.map(m=>`<div class="item"><div class="av">${initial(m.name)}</div><div class="grow" data-act="log" data-id="${m.id}" style="cursor:pointer"><div class="name">${esc(m.name)}</div><div class="mute">${money(due(m))} شهرياً · السجل ‹</div><div style="margin-top:4px">${m.agreed?`<span class="chip">وقّع ${fmtD(parseIso(m.agreed))}</span>`:'<span class="chip red">ما وقّع</span>'}</div></div>
-  <div class="actions" style="align-items:center"><button class="btn icon sm" data-act="sh-" data-id="${m.id}" aria-label="نص سهم أقل" ${m.shares<=0.5||hasReceived(m.id)?'disabled':''}>−</button><b style="min-width:64px;text-align:center;font-size:14px">${shareTxt(m.shares)}</b><button class="btn icon sm" data-act="sh+" data-id="${m.id}" aria-label="نص سهم أكثر">+</button><button class="btn icon sm" data-act="edit" data-id="${m.id}" aria-label="تعديل">✎</button></div></div>`).join(''):'<div class="empty">ما فيه أعضاء للحين</div>'}</div>`;
+ <div class="card list">${S.members.length?S.members.map(m=>`<div class="item" style="flex-wrap:wrap"><div class="av">${initial(m.name)}</div><div class="grow" data-act="log" data-id="${m.id}" style="cursor:pointer"><div class="name">${esc(m.name)}</div><div class="mute">${money(due(m))} شهرياً · عرض السجل</div></div><button class="btn sec sm" data-act="edit" data-id="${m.id}">تعديل</button>
+  <div class="row between" style="width:100%;padding-inline-start:54px">${m.agreed?`<span class="chip">✓ وقّع ${fmtD(parseIso(m.agreed))}</span>`:'<span class="chip red">ما وقّع</span>'}<div class="row" style="gap:6px;background:#f6f4ef;border-radius:12px;padding:3px"><button class="btn icon sm" style="background:#fff" data-act="sh-" data-id="${m.id}" aria-label="نص سهم أقل" ${m.shares<=0.5||hasReceived(m.id)?'disabled':''}>−</button><b style="min-width:70px;text-align:center;font-size:14px">${shareTxt(m.shares)}</b><button class="btn icon sm" style="background:#fff" data-act="sh+" data-id="${m.id}" aria-label="نص سهم أكثر">+</button></div></div></div>`).join(''):'<div class="empty">ما فيه أعضاء للحين</div>'}</div>`;
 }
 
 function vSet(){
@@ -425,11 +459,11 @@ function showLog(id){
  const ci=curIdx();let paid=0,owed=0;
  const rows=S.months.map((p,i)=>{const r=rec(i,id);if(r)paid+=r.amount;else if(i<=ci&&today()>dueDate(i))owed+=due(m);
   const st=r?`<span class="chip">إيصال ${r.no}</span>`:isLate(i,id)?'<span class="chip red">متأخر</span>':'<span class="chip gray">قادم</span>';
-  const mine=p.includes(id)?` · <b style="color:var(--gold)">قبضته${isSplit(i)?' (نص)':''}</b>`:'';
+  const mine=p.includes(id)?` · <b style="color:var(--gold)">استلامه${isSplit(i)?' (نص)':''}</b>`:'';
   return `<div class="item"><div class="grow"><div class="name">${fmtM(i)}${mine}</div><div class="mute">${r?`${money(r.amount)} · ${fmtD(parseIso(r.date))}`:money(due(m))}</div></div>${st}${r?`<button class="btn sec sm" data-act="rcpt" data-id="${id}" data-i="${i}">إيصال</button>`:''}</div>`}).join('');
  sheet(`<div class="row between"><h2 style="margin:0">سجل ${esc(m.name)}</h2><button class="btn icon" data-act="close" aria-label="إغلاق">✕</button></div>
  <div class="stat"><div><b>${money(paid)}</b><span class="mute">دفع</span></div><div><b style="color:${owed?'var(--red)':'inherit'}">${money(owed)}</b><span class="mute">عليه الحين</span></div><div><b>${shareTxt(m.shares)}</b><span class="mute">الأسهم</span></div></div>
- ${m.phone?`<div class="actions" style="justify-content:flex-start;margin-top:10px"><a class="btn wa sm" target="_blank" href="${waLink(m,`سجل ${m.name} في جمعية «${S.name}»\nدفع: ${money(paid)}\nعليه الحين: ${money(owed)}\n${monthsOf(id).length?'شهر القبض: '+monthsOf(id).map(fmtM).join('، '):''}`)}">إرسال السجل له</a></div>`:''}
+ ${m.phone?`<div class="actions" style="justify-content:flex-start;margin-top:10px"><a class="btn wa sm" target="_blank" href="${waLink(m,`سجل ${m.name} في جمعية «${S.name}»\nدفع: ${money(paid)}\nعليه الحين: ${money(owed)}\n${monthsOf(id).length?'شهر الاستلام: '+monthsOf(id).map(fmtM).join('، '):''}`)}">إرسال السجل له</a></div>`:''}
  <div class="list" style="margin-top:8px">${rows||'<div class="empty">رتّب الجدول أول</div>'}</div>`);
 }
 function showEdit(id){
@@ -443,7 +477,7 @@ function showEdit(id){
 }
 function showQuit(id){
  const m=mem(id),n=totalShares()-m.shares;
- sheet(`<h2>انسحاب ${esc(m.name)}</h2><p class="mute">الجمعية بعدها ما بدأت. حسب الشروط: لازم بديل يوافق عليه مسؤول الجمعية. وإذا ما فيه بديل، ينشال سهمه وتصير الجمعية ${n} أسهم، والقبضة ${money(n*S.amount)}.</p>
+ sheet(`<h2>انسحاب ${esc(m.name)}</h2><p class="mute">الجمعية بعدها ما بدأت. حسب الشروط: لازم بديل يوافق عليه مسؤول الجمعية. وإذا ما فيه بديل، ينشال سهمه وتصير الجمعية ${n} أسهم، ومبلغ الاستلام ${money(n*S.amount)}.</p>
  <label for="qName">اسم البديل</label><input id="qName" placeholder="اتركه فاضي إذا ما فيه بديل"><label for="qPhone">رقم واتساب البديل</label><input id="qPhone" inputmode="tel">
  <div class="actions" style="margin-top:14px"><button class="btn icon" data-act="close">إلغاء</button><button class="btn red" data-act="quitno" data-id="${id}">بدون بديل</button><button class="btn" data-act="quitsub" data-id="${id}">البديل ياخذ مكانه</button></div>`);
 }

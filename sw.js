@@ -1,5 +1,5 @@
-const CACHE = 'jamiya-v5';
-const FILES = ['./', './index.html', './manifest.json', './icon.svg'];
+const CACHE = 'jamiya-v6';
+const FILES = ['./', './index.html', './manifest.json', './icon.svg','./fonts/tajawal-ar-400.woff2','./fonts/tajawal-ar-500.woff2','./fonts/tajawal-ar-700.woff2','./fonts/tajawal-ar-800.woff2','./fonts/tajawal-la-400.woff2','./fonts/tajawal-la-500.woff2','./fonts/tajawal-la-700.woff2','./fonts/tajawal-la-800.woff2'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)));
   self.skipWaiting();

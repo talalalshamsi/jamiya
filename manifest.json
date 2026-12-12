@@ -1,0 +1,15 @@
+{
+  "name": "جمعيتي",
+  "short_name": "جمعيتي",
+  "description": "إدارة جمعية خاصة بنظام الأسهم",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f4f1ea",
+  "theme_color": "#0f5c4d",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

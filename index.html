@@ -116,6 +116,26 @@ textarea:focus{outline:0;border-color:var(--pri-m);background:#fff}
 @keyframes pop{from{transform:scale(.4);opacity:0}to{transform:none;opacity:1}}
 #toast{position:fixed;left:50%;top:calc(14px + env(safe-area-inset-top));transform:translate(-50%,-20px);background:#14231f;color:#fff;padding:11px 18px;border-radius:14px;font-size:14px;font-weight:700;opacity:0;pointer-events:none;transition:.25s;z-index:20;white-space:nowrap}
 #toast.show{opacity:1;transform:translate(-50%,0)}
+#lock{position:fixed;inset:0;z-index:40;display:none;flex-direction:column;align-items:center;justify-content:center;padding:calc(30px + env(safe-area-inset-top)) 24px calc(30px + env(safe-area-inset-bottom));background:radial-gradient(130% 90% at 100% 0%,#14614f 0%,#0b3d33 55%,#062a23 100%);color:#fff;text-align:center}
+body.locked #lock,body.cover #lock{display:flex}
+body.locked header,body.locked main,body.locked nav,body.cover header,body.cover main,body.cover nav{visibility:hidden}
+body.cover #lock .pinbox{visibility:hidden}
+#lock .logo{width:72px;height:72px;border-radius:22px;background:rgba(255,255,255,.08);border:1px solid rgba(230,194,122,.35);display:flex;align-items:center;justify-content:center;margin-bottom:16px}
+#lock h2{margin:0;font-size:22px;font-weight:800}
+.pinbox{width:100%;max-width:300px}
+.pinbox .sub{color:#bcd3ca;font-size:14px;margin-top:6px;min-height:22px}
+.pinbox .sub.err{color:#ffb4a4}
+.dots{display:flex;justify-content:center;gap:16px;margin:22px 0 26px}
+.dots i{width:15px;height:15px;border-radius:50%;border:2px solid #e0b867;transition:background .15s}
+.dots i.on{background:#e0b867}
+.dots.shake{animation:shake .4s}
+@keyframes shake{20%,60%{transform:translateX(-10px)}40%,80%{transform:translateX(10px)}}
+.keys{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;direction:ltr}
+.keys button{height:66px;border-radius:50%;width:66px;margin:0 auto;border:0;background:rgba(255,255,255,.1);color:#fff;font:inherit;font-size:27px;font-weight:500;display:flex;align-items:center;justify-content:center}
+.keys button:active{background:rgba(255,255,255,.25)}
+.keys button.ghost{background:none;font-size:14px;font-weight:700;color:#e0b867}
+.keys button svg{width:30px;height:30px;stroke:#e0b867;fill:none;stroke-width:1.6}
+.sheet .pinbox{margin:6px auto 0;background:#0b3d33;border-radius:22px;padding:22px 18px;color:#fff;text-align:center}
 .tile{display:flex;align-items:center;gap:12px;padding:14px;border-radius:16px;background:#f7f5f0;margin-top:8px}
 .tile .grow .mute{font-size:13px}
 .pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:700;padding:5px 10px;border-radius:20px}
@@ -130,6 +150,8 @@ details summary{list-style:none}details summary::-webkit-details-marker{display:
 <nav id="nav"></nav>
 <div id="modal"><div class="sheet" id="sheet"></div></div>
 <div id="toast"></div>
+<div id="lock"><div class="logo"><svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="#e0b867" stroke-width="1.6"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/><circle cx="12" cy="15.5" r="1.3" fill="#e0b867"/></svg></div><h2>جمعيتي</h2><div class="pinbox" id="lockBox"></div></div>
+<script>try{const L=JSON.parse(localStorage.getItem('jamiya-lock')||'null');if(L&&L.h)document.body.classList.add('locked')}catch(e){}</script>
 <script>
 const KEY='jamiya-v1';
 const NAV=[
@@ -580,6 +602,7 @@ function vSet(){
  <div class="card"><div class="row between"><div><h2 style="margin:0">توقيعك</h2><div class="mute">ينحط على الإيصالات وملف الشروط</div></div>${S.mgrSig?`<img src="${S.mgrSig}" alt="توقيعك" style="height:44px;max-width:120px;object-fit:contain">`:''}</div><div style="margin-top:10px"><button class="btn ${S.mgrSig?'sec':''} sm" data-act="mgrsig">${S.mgrSig?'تغيير التوقيع':'إضافة توقيعك ✍'}</button></div></div>
  <div class="card"><div class="row between"><h2 style="margin:0">الشروط والأحكام</h2><button class="btn sec sm" data-act="terms">عرض</button></div><div class="mute" style="margin-top:6px">تتحدث الأرقام فيها بروحها من الإعدادات. ترسلها لكل عضو من صفحته.</div>
   <div class="actions" style="justify-content:flex-start;margin-top:10px"><a class="btn wa sm" target="_blank" href="https://wa.me/?text=${encodeURIComponent(termsText())}">إرسال للقروب</a></div></div>
+ ${lockCard()}
  <div class="card"><h2>نسخة احتياطية</h2><div class="mute">البيانات محفوظة على هالجوال بس. خذ نسخة كل فترة وارسلها لنفسك.</div>
   <div class="actions" style="justify-content:flex-start;margin-top:10px"><button class="btn sec" data-act="export">تنزيل نسخة</button><label class="btn sec" style="margin:0;color:var(--pri)">استرجاع نسخة<input type="file" id="imp" accept=".json,application/json" hidden></label></div></div>
  <div class="card"><h2>بدء جمعية جديدة</h2><div class="mute">يمسح كل الأعضاء والدفعات.</div><div style="margin-top:10px"><button class="btn red" data-act="reset">مسح كل شي</button></div></div>`;
@@ -697,7 +720,82 @@ document.addEventListener('change',e=>{
  if(e.target.id!=='imp'||!e.target.files[0])return;
  const fr=new FileReader();fr.onload=()=>{try{const d=JSON.parse(fr.result);if(!Array.isArray(d.members))throw 0;S=Object.assign(blank(),d);if(Array.isArray(S.order)){S.months=S.order.map(x=>[x,x]);delete S.order}syncMonths();save();render();okSheet('تم الاسترجاع ✓')}catch(_){okSheet('الملف مو صحيح')}};fr.readAsText(e.target.files[0]);
 });
+/* ===== قفل التطبيق: رمز دخول + Face ID ===== */
+const LKEY='jamiya-lock',RELOCK=2*60*1000;
+let LK=null;try{LK=JSON.parse(localStorage.getItem(LKEY)||'null')}catch(_){}
+const saveLK=()=>{try{LK?localStorage.setItem(LKEY,JSON.stringify(LK)):localStorage.removeItem(LKEY)}catch(_){}};
+const b64=a=>btoa(String.fromCharCode(...new Uint8Array(a))),unb64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+const rnd=n=>crypto.getRandomValues(new Uint8Array(n));
+async function pinHash(pin,salt){const k=await crypto.subtle.importKey('raw',new TextEncoder().encode(pin),'PBKDF2',false,['deriveBits']);return b64(await crypto.subtle.deriveBits({name:'PBKDF2',salt:unb64(salt),iterations:150000,hash:'SHA-256'},k,256))}
+async function bioOK(){try{return !!(window.PublicKeyCredential&&await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable())}catch(_){return false}}
+async function bioCreate(){
+ const c=await navigator.credentials.create({publicKey:{challenge:rnd(32),rp:{name:'جمعيتي',id:location.hostname},user:{id:rnd(16),name:'jamiya-'+location.hostname,displayName:'مسؤول الجمعية'},
+  pubKeyCredParams:[{type:'public-key',alg:-7},{type:'public-key',alg:-257}],authenticatorSelection:{authenticatorAttachment:'platform',userVerification:'required',residentKey:'discouraged'},timeout:60000}});
+ return b64(c.rawId);
+}
+async function bioCheck(){
+ if(!LK?.cred)return false;
+ try{await navigator.credentials.get({publicKey:{challenge:rnd(32),rpId:location.hostname,allowCredentials:[{type:'public-key',id:unb64(LK.cred),transports:['internal']}],userVerification:'required',timeout:60000}});return true}catch(_){return false}
+}
+/* لوحة الأرقام */
+let PIN={buf:'',mode:'',first:'',el:null,fails:0,until:0};
+function pinUI(title,sub,err){
+ const el=PIN.el;if(!el)return;
+ el.innerHTML=`${title?`<div style="font-size:17px;font-weight:800">${title}</div>`:''}<div class="sub ${err?'err':''}">${sub||''}</div>
+ <div class="dots" id="dots">${[0,1,2,3].map(k=>`<i class="${k<PIN.buf.length?'on':''}"></i>`).join('')}</div>
+ <div class="keys">${[1,2,3,4,5,6,7,8,9].map(n=>`<button data-act="pk" data-v="${n}">${n}</button>`).join('')}
+ ${PIN.mode==='unlock'&&LK?.cred?`<button class="ghost" data-act="pkbio" aria-label="Face ID"><svg viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M9 9v1.5M15 9v1.5M12 9v4h-1M9.5 16c1.5 1 3.5 1 5 0"/></svg></button>`:PIN.mode==='unlock'?`<button class="ghost" data-act="pkforgot">نسيت؟</button>`:'<span></span>'}
+ <button data-act="pk" data-v="0">0</button><button class="ghost" data-act="pkdel" aria-label="مسح">⌫</button></div>`;
+}
+const dotsOnly=()=>{const d=$('#dots');if(d)d.innerHTML=[0,1,2,3].map(k=>`<i class="${k<PIN.buf.length?'on':''}"></i>`).join('')};
+function pinFail(msg){PIN.buf='';const sub=PIN.el.querySelector('.sub');if(sub){sub.textContent=msg;sub.classList.add('err')}dotsOnly();const d=$('#dots');if(d){d.classList.remove('shake');void d.offsetWidth;d.classList.add('shake')}if(navigator.vibrate)navigator.vibrate(120)}
+async function pinDone(){
+ const p=PIN.buf;
+ if(PIN.mode==='set1'){PIN.first=p;PIN.buf='';PIN.mode='set2';pinUI('أعد إدخال الرمز','للتأكيد');return}
+ if(PIN.mode==='set2'){
+  if(p!==PIN.first){PIN.mode='set1';PIN.first='';pinFail('الرمزين مو نفس بعض، حاول مرة ثانية');setTimeout(()=>pinUI('اختر رمز من 4 أرقام','',''),900);return}
+  const salt=b64(rnd(16));LK={h:await pinHash(p,salt),salt,cred:LK?.cred||''};saveLK();render();
+  if(!LK.cred&&await bioOK())sheet(`<div class="done-ic">✓</div><h2 style="text-align:center;margin:0">تم تفعيل القفل</h2><div class="mute" style="text-align:center;margin-top:6px;line-height:1.8">تبي تفتح التطبيق بـ Face ID بدل ما تكتب الرمز كل مرة؟</div><div class="actions" style="justify-content:center;margin-top:16px"><button class="btn" data-act="bioon">تفعيل Face ID</button><button class="btn icon" data-act="close">لاحقاً</button></div>`);
+  else{close();toast('تم تفعيل القفل 🔒')}return}
+ if(Date.now()<PIN.until){pinFail(`انتظر ${Math.ceil((PIN.until-Date.now())/1000)} ثانية`);return}
+ const ok=LK&&await pinHash(p,LK.salt)===LK.h;
+ if(!ok){PIN.fails++;if(PIN.fails>=5){PIN.until=Date.now()+30000;PIN.fails=0;pinFail('محاولات كثيرة، انتظر 30 ثانية')}else pinFail('الرمز غلط');return}
+ PIN.fails=0;PIN.buf='';
+ if(PIN.mode==='unlock')unlock();
+ else if(PIN.mode==='off'){LK=null;saveLK();close();render();toast('انلغى القفل 🔓')}
+ else if(PIN.mode==='change'){PIN.mode='set1';pinUI('الرمز الجديد','اختر رمز من 4 أرقام')}
+}
+function lockNow(){if(!LK?.h)return;document.body.classList.remove('cover');document.body.classList.add('locked');close();PIN={...PIN,buf:'',mode:'unlock',el:$('#lockBox')};pinUI('','أدخل رمز الدخول');}
+function unlock(){document.body.classList.remove('locked','cover');PIN.el=null;lastSeen=Date.now()}
+async function tryBio(){if(!LK?.cred)return;if(await bioCheck())unlock();}
+function pinSheet(mode,title,sub){PIN={...PIN,buf:'',mode,first:''};sheet(`<div class="row between"><h2 style="margin:0">قفل التطبيق</h2><button class="btn icon" data-act="close" aria-label="إغلاق">✕</button></div><div class="pinbox" id="pinSheet"></div>`);PIN.el=$('#pinSheet');pinUI(title,sub)}
+let lastSeen=Date.now(),hiddenAt=0;
+document.addEventListener('visibilitychange',()=>{
+ if(!LK?.h)return;
+ if(document.hidden){hiddenAt=Date.now();if(!document.body.classList.contains('locked'))document.body.classList.add('cover')}
+ else{if(hiddenAt&&Date.now()-hiddenAt>RELOCK)lockNow();else document.body.classList.remove('cover')}
+});
+function lockCard(){
+ return `<div class="card"><div class="row between"><div><h2 style="margin:0">قفل التطبيق</h2><div class="mute">${LK?.h?`مفعّل${LK.cred?' · رمز + Face ID':' · رمز دخول'}`:'ما ينفتح التطبيق إلا برمزك أو Face ID'}</div></div>${LK?.h?'<span class="chip">🔒 مفعّل</span>':''}</div>
+ <div class="actions" style="justify-content:flex-start;margin-top:10px">${LK?.h?`${LK.cred?'<button class="btn sec sm" data-act="biooff">إيقاف Face ID</button>':'<button class="btn sm" data-act="bioon" id="bioBtn">تفعيل Face ID</button>'}<button class="btn sec sm" data-act="pinchange">تغيير الرمز</button><button class="btn red sm" data-act="pinoff">إيقاف القفل</button>`:'<button class="btn sm" data-act="pinset">تفعيل القفل 🔒</button>'}</div>
+ ${LK?.h?'<div class="mute" style="font-size:13px;margin-top:8px">يتقفل بروحه إذا طلعت من التطبيق أكثر من دقيقتين.</div>':''}</div>`;
+}
+document.addEventListener('click',async e=>{
+ const t=e.target.closest('[data-act]');if(!t)return;const a=t.dataset.act;
+ if(a==='pk'){if(PIN.buf.length>=4)return;PIN.buf+=t.dataset.v;dotsOnly();if(PIN.buf.length===4)setTimeout(pinDone,120)}
+ else if(a==='pkdel'){PIN.buf=PIN.buf.slice(0,-1);dotsOnly()}
+ else if(a==='pkbio')tryBio();
+ else if(a==='pkforgot'){const s=PIN.el.querySelector('.sub');s.classList.remove('err');s.innerHTML='الرمز ما ينسترجع. الحل: تمسح بيانات الموقع من إعدادات Safari وترجع نسختك الاحتياطية.'}
+ else if(a==='pinset')pinSheet('set1','اختر رمز من 4 أرقام','خلّه رمز ما يعرفه غيرك');
+ else if(a==='pinchange')pinSheet('change','أدخل الرمز الحالي','');
+ else if(a==='pinoff')pinSheet('off','أدخل الرمز لإيقاف القفل','');
+ else if(a==='bioon'){try{LK.cred=await bioCreate();saveLK();close();render();toast('تم تفعيل Face ID ✓')}catch(err){toast(err&&err.name==='NotAllowedError'?'انلغى التفعيل':'Face ID مو متاح هنا')}}
+ else if(a==='biooff'){LK.cred='';saveLK();render();toast('انلغى Face ID')}
+});
+document.addEventListener('keydown',e=>{if(!PIN.el||!document.contains(PIN.el))return;if(/^\d$/.test(e.key)&&PIN.buf.length<4){PIN.buf+=e.key;dotsOnly();if(PIN.buf.length===4)setTimeout(pinDone,120)}else if(e.key==='Backspace'){PIN.buf=PIN.buf.slice(0,-1);dotsOnly()}});
+
 syncMonths();save();render();
+if(LK?.h){lockNow();tryBio()}
 if('serviceWorker' in navigator&&location.protocol==='https:'){navigator.serviceWorker.register('sw.js').catch(()=>{})}
 </script>
 </body>

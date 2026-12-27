@@ -1,6 +1,6 @@
 # Jamiya remote signing — isolated development candidate
 
-The member receives **WhatsApp text and a one-time signing link**, not a PDF. The app opens WhatsApp only on an explicit owner action. The member opens the link, sees an immutable numbered terms snapshot, writes their name, checks consent and signs on a phone canvas. On the owner device, use “جلب التوقيع” and manually review identity before “اعتماد وحفظ”. The returned signed image, consent/version, date and evidence are retained locally with the member, including backups. A changed terms version does not inherit earlier approval.
+The member receives **WhatsApp text and a one-time signing link**, not a PDF. The app opens WhatsApp only on an explicit owner action. The member opens the link, sees an immutable numbered terms snapshot, writes their name, checks consent and signs on a phone canvas. On the owner device, signatures are checked periodically while connected, unlocked and viewing the home/member list, or use “جلب التوقيع”. Manually review identity before “اعتماد وحفظ”. The returned signed image, consent/version, date and evidence are retained locally with the member, including backups. A changed terms version does not inherit earlier approval.
 
 ## Deployment gate (not deployed)
 - Keep the current static PWA and its local storage identifiers. Use a **new, dedicated** Cloudflare Worker and D1 database, never an INCIRA/HUB/Home database. Apply only `migrations/0001_signatures.sql` to that isolated database after approval.

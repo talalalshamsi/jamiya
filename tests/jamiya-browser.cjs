@@ -14,6 +14,7 @@ let checks=0;const pass=msg=>{checks++;console.log('PASS',msg)};
   const state=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('jamiya-v1')));
   const noOverflow=async(label)=>{
    const sizes=await page.evaluate(()=>({view:innerWidth,scroll:document.documentElement.scrollWidth}));
+   if(sizes.scroll>sizes.view+1)console.log('Overflow elements',await page.evaluate(()=>[...document.querySelectorAll('body *')].map(e=>({tag:e.tagName,id:e.id,cls:typeof e.className==='string'?e.className:'',r:e.getBoundingClientRect()})).filter(x=>x.r.width>0&&(x.r.right>innerWidth+1||x.r.left< -1)).slice(0,20).map(x=>({tag:x.tag,id:x.id,cls:x.cls,left:x.r.left,right:x.r.right,width:x.r.width}))));
    assert.ok(sizes.scroll<=sizes.view+1,label+': '+JSON.stringify(sizes));pass(label+' no horizontal document overflow');
   };
   const touch=async(selector,label)=>{const el=page.locator(selector).first(),box=await el.boundingBox();assert.ok(box&&box.width>=43.5&&box.height>=43.5,label+' '+JSON.stringify(box));pass(label+' ≥44px')};

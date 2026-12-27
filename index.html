@@ -260,6 +260,7 @@ details summary{list-style:none}details summary::-webkit-details-marker{display:
 }
 .sheet input[type=checkbox]{width:auto;min-width:20px;min-height:20px;vertical-align:middle}
 .sheet input[type=file],#view input[type=file],.sheet input[type=datetime-local],.sheet select{width:100%;max-width:100%;min-width:0;box-sizing:border-box}
+@media screen{.card,.sheet,.card h2,label,.btn{overflow-wrap:anywhere;word-break:normal}.grid2>div{min-width:0;max-width:100%}}
 </style>
 </head>
 <body>
@@ -522,7 +523,7 @@ function showTermsText(id){
 }
 function showTermsReturn(id){
  const m=mem(id),q=m?.termsRequest;if(!q){toast('جهّز نسخة الشروط للإرسال أولاً');return}
- sheet(`<h2>استلام الشروط الموقعة</h2><div class="mute">${esc(m.name)} · الإصدار ${q.version} · ${q.sentAt?'تم تسجيل الإرسال '+esc(sentLabel(q.sentAt)):'لم يسجل الإرسال'}</div><label for="proofFile">الملف الموقّع الذي أعاده العضو</label><input id="proofFile" type="file" accept="application/pdf,image/png,image/jpeg"><div id="proofStatus" class="mute" role="status">PDF أو JPG أو PNG حتى 1 MB</div><label><input id="termsVerified" type="checkbox"> راجعت اسم العضو والإصدار والتوقيع في الملف</label><div class="actions"><button class="btn" data-act="termsaccept" data-id="${id}">حفظ واعتماد النسخة</button><button class="btn icon" data-act="close">إلغاء</button></div>`)
+ sheet(`<h2>استلام الشروط الموقعة</h2><div class="mute">${esc(m.name)} · الإصدار ${q.version} · ${q.sentAt?'تم تسجيل الإرسال '+esc(sentLabel(q.sentAt)):'لم يسجل الإرسال'}</div><label for="proofFile">الملف الموقّع الذي أعاده العضو</label><button type="button" class="btn sec sm" data-act="proofpick">اختيار الملف الموقّع</button><input id="proofFile" type="file" accept="application/pdf,image/png,image/jpeg" hidden><div id="proofStatus" class="mute" role="status">PDF أو JPG أو PNG حتى 1 MB</div><label><input id="termsVerified" type="checkbox"> راجعت اسم العضو والإصدار والتوقيع في الملف</label><div class="actions"><button class="btn" data-act="termsaccept" data-id="${id}">حفظ واعتماد النسخة</button><button class="btn icon" data-act="close">إلغاء</button></div>`)
 }
 // Remote signing is opt-in. Owner credential is memory-only; not included in any backup.
 let signingSession=null;
@@ -542,7 +543,7 @@ function snapshotText(q){
 function signingOrigin(raw){const u=new URL(raw);if(u.protocol!=='https:'||u.username||u.password||u.pathname!=='/'||u.search||u.hash)throw Error('أدخل عنوان HTTPS للخادم فقط');return u.origin}
 async function signingPost(path,body,session=signingSession){
  if(!session)throw Error('اربط خدمة التوقيع الآمن من الإعدادات أولاً');
- const r=await fetch(session.origin+'/api/owner/'+path,{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+session.key},body:JSON.stringify(body),credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer'});
+ const r=await fetch(session.origin+'/api/owner/'+path,{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+session.key},body:JSON.stringify(body),credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer',...(typeof AbortSignal!=='undefined'&&AbortSignal.timeout?{signal:AbortSignal.timeout(15000)}:{})});
  let o;try{o=await r.json()}catch(_){throw Error('استجابة خادم التوقيع غير صالحة')}
  if(!r.ok)throw Error(o.message||'تعذر الاتصال بخادم التوقيع');return o
 }
@@ -579,19 +580,27 @@ async function remotePrepare(id){
   await writing(()=>{const target=mem(id);if(target?.remoteInvite?.id!==q.id)throw Error('الدعوة تغيرت');target.remoteInvite.status='published';target.remoteInvite.expiresAt=r.expiresAt;save();render();showRemoteShare(id)});
  }catch(e){toast(e.message||'تعذر تجهيز الرابط')}finally{remoteBusy.delete(id)}
 }
-async function remotePull(id){
- const m=mem(id),q=m?.remoteInvite,session=signingSession;if(!q||!session){signingSettings();return}
- if(q.origin!==session.origin){toast('اتصل بالخدمة الأصلية للدعوة');return}if(remoteBusy.has(id))return;remoteBusy.add(id);
+async function remotePull(id,quiet=false){
+ const m=mem(id),q=m?.remoteInvite,session=signingSession;if(!q||!session){if(!quiet)signingSettings();return}
+ if(q.origin!==session.origin){if(!quiet)toast('اتصل بالخدمة الأصلية للدعوة');return}if(remoteBusy.has(id))return;remoteBusy.add(id);
  try{
   const r=await signingPost('status',{id:q.id},session);
   if(r.status==='signed'){
    let a;try{a=await remoteCrypto('open',q,'signature',r.response);
     if(a.id!==q.id||a.digest!==q.digest||a.version!==q.snapshot.version||a.name!==q.snapshot.member.trim()||a.consent!==true||!safeImage(a.signature)||!validateProof({name:'signature.png',type:'image/png',data:a.signature})||!Number.isFinite(r.signedAt))throw Error('invalid');
-   }catch(_){await writing(()=>{const target=mem(id);if(target?.remoteInvite?.id!==q.id)throw Error('الدعوة تغيرت');target.remoteInvite.status='invalid';target.remoteInvite.invalidResponse=r.response;save();render();showEdit(id);toast('الرد غير مطابق؛ حُفظ للمراجعة ولم يُعتمد. أنشئ رابطاً جديداً.')});return}
-   await writing(()=>{const target=mem(id);if(target?.remoteInvite?.id!==q.id)throw Error('الدعوة تغيرت');if(target.remoteInvite.status==='accepted'){toast('هذا التوقيع معتمد سابقاً');return}target.remoteInvite.status='received';target.remoteInvite.returned={signature:a.signature,signedAt:new Date(r.signedAt).toISOString(),name:a.name,digest:a.digest};save();render();showRemoteReview(id)});
-  }else if(['expired','revoked'].includes(r.status))await writing(()=>{const target=mem(id);if(target?.remoteInvite?.id!==q.id)throw Error('الدعوة تغيرت');target.remoteInvite.status=r.status;save();render();showEdit(id);toast('الرابط منتهي أو ملغى')});
-  else toast('لم يصل توقيع العضو بعد');
- }catch(e){toast(e.message||'تعذر جلب التوقيع')}finally{remoteBusy.delete(id)}
+   }catch(_){await writing(()=>{const target=mem(id);if(target?.remoteInvite?.id!==q.id)throw Error('الدعوة تغيرت');target.remoteInvite.status='invalid';target.remoteInvite.invalidResponse=r.response;save();if(!quiet){render();showEdit(id);toast('الرد غير مطابق؛ حُفظ للمراجعة ولم يُعتمد. أنشئ رابطاً جديداً.')}});return}
+   await writing(()=>{const target=mem(id);if(target?.remoteInvite?.id!==q.id)throw Error('الدعوة تغيرت');if(target.remoteInvite.status==='accepted'){toast('هذا التوقيع معتمد سابقاً');return}target.remoteInvite.status='received';target.remoteInvite.returned={signature:a.signature,signedAt:new Date(r.signedAt).toISOString(),name:a.name,digest:a.digest};save();if(!quiet){render();showRemoteReview(id)}else toast('وصل توقيع '+target.name+' — افتح ملف العضو للمراجعة')});
+  }else if(['expired','revoked'].includes(r.status))await writing(()=>{const target=mem(id);if(target?.remoteInvite?.id!==q.id)throw Error('الدعوة تغيرت');target.remoteInvite.status=r.status;save();if(!quiet){render();showEdit(id);toast('الرابط منتهي أو ملغى')}});
+  else if(!quiet)toast('لم يصل توقيع العضو بعد');
+ }catch(e){if(!quiet)toast(e.message||'تعذر جلب التوقيع')}finally{remoteBusy.delete(id)}
+}
+let remotePollIndex=0;
+async function pollRemote(){
+ if(!signingSession||document.hidden||document.body.classList.contains('locked')||document.body.classList.contains('cover')||$('#modal')?.classList.contains('open')||!['home','mem'].includes(tab))return;
+ const list=S.members.filter(m=>m.remoteInvite?.status==='published'&&m.remoteInvite.origin===signingSession.origin);
+ if(!list.length)return;await remotePull(list[remotePollIndex++%list.length].id,true);
+ // Refresh only the passive list, never replace an open form or a settings edit.
+ if(!document.hidden&&!$('#modal')?.classList.contains('open')&&['home','mem'].includes(tab))render()
 }
 function showRemoteReview(id){
  const m=mem(id),q=m?.remoteInvite;if(!q?.returned)return;
@@ -744,7 +753,7 @@ function resetProof(){proofDraft=null;proofBusy=false;proofInvalid=false}
 function localDatetime(s){if(!s)return '';const d=new Date(s);return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16)}
 function sentLabel(s){return s?new Date(s).toLocaleString('ar-AE-u-nu-latn'):'لم يُسجل'}
 function proofFields(r={}){
- return `<div class="card" style="margin-top:12px"><label for="proofFile">إيصال التحويل البنكي (اختياري)</label><input id="proofFile" type="file" accept="image/png,image/jpeg,application/pdf"><div class="mute" id="proofStatus" role="status">${r.proof?esc(r.proof.name):'صورة JPG أو PNG أو ملف PDF، حتى 1 MB'}</div><label for="sentAt">وقت إرسال الإيصال (تسجيل يدوي)</label><input id="sentAt" type="datetime-local" value="${localDatetime(r.sentAt)}"><div class="mute">لا يعني التسجيل أن التطبيق أرسل الرسالة.</div></div>`
+ return `<div class="card" style="margin-top:12px"><label for="proofFile">إيصال التحويل البنكي (اختياري)</label><button type="button" class="btn sec sm" data-act="proofpick">اختيار الملف</button><input id="proofFile" type="file" accept="image/png,image/jpeg,application/pdf" hidden><div class="mute" id="proofStatus" role="status">${r.proof?esc(r.proof.name):'صورة JPG أو PNG أو ملف PDF، حتى 1 MB'}</div><label for="sentAt">وقت إرسال الإيصال (تسجيل يدوي)</label><input id="sentAt" type="datetime-local" value="${localDatetime(r.sentAt)}"><div class="mute">لا يعني التسجيل أن التطبيق أرسل الرسالة.</div></div>`
 }
 function takeProof(r={}){
  if(proofBusy||proofInvalid)throw Error('انتظر اكتمال اختيار الملف أو اختر ملفاً صالحاً.');
@@ -956,7 +965,7 @@ function vSet(){
   <div class="actions" style="justify-content:flex-start;margin-top:10px"><a class="btn wa sm" target="_blank" href="https://wa.me/?text=${encodeURIComponent(termsText())}">إرسال للقروب</a></div></div>
  ${lockCard()}
  <div class="card"><h2>التوقيع عن بُعد</h2><div class="mute">${signingSession?'متصل في هذه الجلسة':'غير متصل — يحتاج رابط خدمة التوقيع ومفتاح المسؤول'}</div><button class="btn sec sm" data-act="signsettings">إعداد خدمة التوقيع</button></div>
- <div class="card"><h2>هوية إيصال التسليم</h2>${brandMarkup()}<label for="deliveryBrand">صورة طلال الشامسي</label><input id="deliveryBrand" type="file" accept="image/jpeg,image/png"><div class="mute">تظهر في إيصال التسليم وملف PDF فقط، وتُحفظ على الجهاز وفي النسخة الاحتياطية.</div></div>
+ <div class="card"><h2>هوية إيصال التسليم</h2>${brandMarkup()}<label for="deliveryBrand">صورة طلال الشامسي</label><button type="button" class="btn sec sm" data-act="brandpick">اختيار الصورة</button><input id="deliveryBrand" type="file" accept="image/jpeg,image/png" hidden><div class="mute">تظهر في إيصال التسليم وملف PDF فقط، وتُحفظ على الجهاز وفي النسخة الاحتياطية.</div></div>
  <div class="card"><h2>نسخة احتياطية</h2><div class="mute">البيانات محفوظة على هالجوال بس. خذ نسخة كل فترة وارسلها لنفسك.</div>
   <div class="actions" style="justify-content:flex-start;margin-top:10px"><button class="btn sec" data-act="export">تنزيل نسخة</button><button type="button" class="btn sec" data-act="importpick">استرجاع نسخة</button><input type="file" id="imp" accept=".json,application/json" hidden></div></div>
  <div class="card"><h2>بدء جمعية جديدة</h2><div class="mute">يمسح كل الأعضاء والدفعات.</div><div style="margin-top:10px"><button class="btn red" data-act="reset">مسح كل شي</button></div></div>`;
@@ -1100,6 +1109,8 @@ function dispatch(t){
   case 'terms':showTerms();return;
    case 'termsedit':editTerms();return;
    case 'signsettings':signingSettings();return;
+   case 'brandpick':$('#deliveryBrand')?.click();return;
+   case 'proofpick':$('#proofFile')?.click();return;
    case 'signconnect':signingConnect();return;
    case 'signdisconnect':signingSession=null;close();render();toast('انقطع الاتصال');return;
    case 'remoteprepare':remotePrepare(id);return;
@@ -1240,6 +1251,7 @@ document.addEventListener('keydown',e=>{if(!PIN.el||!document.contains(PIN.el))r
 if(!storageBlocked&&!hasFinancial())syncMonths();render();
 if(baseRaw===null&&!storageBlocked&&!LK?.h)writing(()=>save());
 if(LK?.h){lockNow();tryBio()}
+setInterval(()=>{pollRemote().catch(()=>{})},60000);
 if('serviceWorker' in navigator&&location.protocol==='https:'){navigator.serviceWorker.register('sw.js').catch(()=>{})}
 </script>
 </body>

@@ -1,7 +1,7 @@
 // Real Chromium / WebKit, local HTTP server and synthetic records only.
-const assert=require('node:assert/strict'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),{chromium,webkit}=require('playwright');
+const assert=require('node:assert/strict'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),os=require('node:os'),{chromium,webkit}=require('playwright');
 const root=path.resolve(__dirname,'..'),engine=process.argv[2]||'chromium',type={html:'text/html; charset=utf-8',js:'application/javascript',json:'application/json',svg:'image/svg+xml',woff2:'font/woff2'};
-let networkDown=false;
+let networkDown=false;const fixtureDir=fs.mkdtempSync(path.join(os.tmpdir(),'jamiya-synthetic-'));
 const server=http.createServer((req,res)=>{if(networkDown){req.socket.destroy();return}const p=path.resolve(root,'.'+new URL(req.url,'http://localhost').pathname);if(p!==root&&!p.startsWith(root+path.sep)){res.writeHead(403).end();return}const f=p===root?path.join(root,'index.html'):p;try{res.setHeader('Content-Type',type[path.extname(f).slice(1)]||'application/octet-stream');res.end(fs.readFileSync(f))}catch(_){res.writeHead(404).end()}});
 let checks=0;const pass=msg=>{checks++;console.log('PASS',msg)};
 (async()=>{
@@ -57,19 +57,27 @@ let checks=0;const pass=msg=>{checks++;console.log('PASS',msg)};
   networkDown=true;await page.reload({waitUntil:'domcontentloaded'});
   assert.deepEqual(await state(),s1);pass('service worker cached shell loads offline, records preserved');
   networkDown=false;
+  // Return from the deliberately disconnected navigation to a verified online document.
+  // Keep the SAME browser context and storage: do not reset or reseed the association.
+  await page.goto(url,{waitUntil:'load'});
+  assert.equal(new URL(page.url()).origin,new URL(url).origin);
+  assert.deepEqual(await state(),s1);pass('online recovery preserves all offline records');
   // Real browser evidence, branding, approval and actual PDF creation, synthetic records only.
   await page.locator('#nav [data-tab="set"]').click();
   await page.locator('#sMgr').fill('مسؤول تجريبي');await page.locator('[data-act="saveset"]').click();
   await page.waitForFunction(()=>JSON.parse(localStorage.getItem('jamiya-v1')).manager==='مسؤول تجريبي');
   const png=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=300;c.height=150;const x=c.getContext('2d');x.fillStyle='#f2ede1';x.fillRect(0,0,c.width,c.height);x.fillStyle='#1a5d45';x.fillText('SYNTHETIC',10,20);return c.toDataURL('image/png').split(',')[1]});
-  await page.locator('#deliveryBrand').setInputFiles({name:'synthetic-brand.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});
-  await page.waitForFunction(()=>!!JSON.parse(localStorage.getItem('jamiya-v1')).deliveryBrand);pass('owner-only delivery image persisted locally');
+  const brandPath=path.join(fixtureDir,'synthetic-brand.png');fs.writeFileSync(brandPath,Buffer.from(png,'base64'));
+  await page.locator('#deliveryBrand').setInputFiles(brandPath);
+  assert.equal(new URL(page.url()).origin,new URL(url).origin,'file picker must not leave the app');
+  await page.waitForFunction(()=>!!JSON.parse(localStorage.getItem('jamiya-v1')||'null')?.deliveryBrand);pass('owner-only delivery image persisted locally');
   await page.locator('#nav [data-tab="sched"]').click();
   page.once('dialog',d=>d.accept());await page.locator('[data-act="schedapprove"]').click();
   await page.waitForFunction(()=>!!JSON.parse(localStorage.getItem('jamiya-v1')).scheduleApproval);pass('explicit schedule approval persists');
   await page.locator('#nav [data-tab="pay"]').click();await page.locator('[data-act="rcpt"]').first().click();
   await page.locator('[data-act="evidence"]').first().click();
-  await page.locator('#proofFile').setInputFiles({name:'synthetic-proof.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4\nSYNTHETIC')});
+  const proofPath=path.join(fixtureDir,'synthetic-proof.pdf');fs.writeFileSync(proofPath,'%PDF-1.4\nSYNTHETIC');
+  await page.locator('#proofFile').setInputFiles(proofPath);
   await page.waitForFunction(()=>document.querySelector('#proofStatus')?.textContent==='synthetic-proof.pdf');
   await page.locator('#sentAt').fill('2026-12-02T12:30');await page.locator('[data-act="proofsave"]').click();
   await page.waitForFunction(()=>Object.values(Object.values(JSON.parse(localStorage.getItem('jamiya-v1')).payments)[0])[0].proof?.name==='synthetic-proof.pdf');pass('payment evidence and manual send time saved');
@@ -83,4 +91,4 @@ let checks=0;const pass=msg=>{checks++;console.log('PASS',msg)};
   console.log(engine+' '+checks+' PASS');
   await context.close();
  }finally{await browser.close()}
-})().catch(e=>{console.error(engine,e);process.exitCode=1}).finally(()=>server.close());
+})().catch(e=>{console.error(engine,e);process.exitCode=1}).finally(()=>{server.close();fs.rmSync(fixtureDir,{recursive:true,force:true})});

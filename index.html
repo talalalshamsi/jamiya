@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>جمعيتي</title>
 <meta name="claude:search" content="تطبيق جوال لإدارة جمعية مالية خاصة بنظام الأسهم. مسؤول الجمعية يضيف الأعضاء وعدد أسهم كل عضو، ويرتب جدول الاستلام، ويسجل الدفعات الشهرية ويصدر إيصالات، وفيه الشروط والأحكام وتوقيع الأعضاء وأنصاف الأسهم. فيه قائمة المتأخرين وتذكير على واتساب. واجهة عربية خضراء بتبويبات سفلية، تشبه تطبيقات الدفعات والمحافظ.">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-P2OtixJpZmg4YULHAL//N3ftZcToRnxy59Isel9ledU=' 'sha256-Zo/2FLGDUduT73BV4NcfFAKXTGG+P4JdniEvH/h9GLE='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https:; worker-src 'self'; manifest-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-P2OtixJpZmg4YULHAL//N3ftZcToRnxy59Isel9ledU=' 'sha256-L1gt5Rx/gq011spOp3PSSV/jviIARM3of1Kwm/bFFtc='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https:; worker-src 'self'; manifest-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#0b3d33">
 <link rel="manifest" href="manifest.json">
@@ -573,10 +573,23 @@ async function signingPost(path,body,session=signingSession){
  if(!r.ok)throw Error(o.message||'تعذر الاتصال بخادم التوقيع');return o
 }
 function signingSettings(){
- sheet(`<h2>ربط خدمة التوقيع الآمن</h2><div class="mute">تحتاج خدمة توقيع مهيأة خاصة بجمعيتي. المفتاح يبقى في ذاكرة هذه الجلسة فقط ولا يدخل في النسخة الاحتياطية.</div><label for="signOrigin">عنوان الخدمة HTTPS</label><input id="signOrigin" type="url" value="${esc(DEPLOYMENT?.signingOrigin||signingSession?.origin||'')}" ${DEPLOYMENT?'readonly':''} placeholder="https://"><label for="signKey">مفتاح مسؤول الخدمة</label><input id="signKey" type="password" autocomplete="off"><div class="actions"><button class="btn" data-act="signconnect">تحقق واتصل</button><button class="btn icon" data-act="signdisconnect">قطع الاتصال</button><button class="btn icon" data-act="close">إغلاق</button></div>`)
+ const canSetup=!!DEPLOYMENT&&deploymentMatch()&&vaultEnabled&&!!vaultKey;
+ sheet(`<h2>ربط خدمة التوقيع الآمن</h2><div class="mute">مفتاح مسؤول الخدمة مختلف عن كلمة مرور الخزنة ورمز العضو. يبقى في ذاكرة الجلسة فقط ولا يدخل في النسخة الاحتياطية.</div><label for="signOrigin">عنوان الخدمة HTTPS</label><input id="signOrigin" type="url" value="${esc(DEPLOYMENT?.signingOrigin||signingSession?.origin||'')}" ${DEPLOYMENT?'readonly':''} placeholder="https://"><label for="signKey">مفتاح مسؤول الخدمة (43 حرفاً)</label><input id="signKey" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" dir="ltr" placeholder="ألصق مفتاح الخدمة الخاص بك">${canSetup?`<details class="smore"><summary>إعداد المفتاح لأول مرة</summary><p class="mute">١. ولّد مفتاحاً عشوائياً على جهازك وانسخه واحفظه في مدير كلمات المرور. لا ترسله في المحادثات أو للأعضاء.</p><div class="actions"><button class="btn sec" data-act="signkeygenerate">توليد مفتاح آمن</button><button class="btn sec" data-act="signkeycopy">نسخ المفتاح</button></div><p class="mute">٢. في Cloudflare افتح خدمة التوقيع ${esc(new URL(DEPLOYMENT.signingOrigin).hostname.split('.')[0])} ← Settings ← Variables and Secrets. استبدل OWNER_KEY بنوع Secret بالمفتاح الذي أنشأته. لا تعدّل RATE_SECRET. التوليد هنا لا يغيّر الخادم.</p><p class="mute">٣. ارجع إلى جمعيتي، افتح الخزنة وألصق المفتاح هنا ثم اضغط «تحقق واتصل». فتح تطبيق آخر قد يقفل الخزنة ويزيل المفتاح من الجلسة؛ احفظه أولاً.</p></details>`:''}<div class="actions"><button class="btn" data-act="signconnect">تحقق واتصل</button><button class="btn icon" data-act="signdisconnect">قطع الاتصال</button><button class="btn icon" data-act="close">إغلاق</button></div>`)
+}
+function generateSigningKey(){
+ if(!DEPLOYMENT||!deploymentMatch()||!vaultEnabled||!vaultKey||document.body.classList.contains('locked'))return;
+ const f=$('#signKey');if(!f)return;
+ if(f.value&&!confirm('توليد مفتاح جديد يستبدل المكتوب في هذه الخانة فقط؛ لا يغيّر مفتاح الخادم. هل تريد المتابعة؟'))return;
+ f.value=rand64(32);toast('تم توليد مفتاح جديد على جهازك؛ انسخه واحفظه بأمان')
+}
+async function copySigningKey(){
+ if(!DEPLOYMENT||!deploymentMatch()||!vaultEnabled||!vaultKey||document.body.classList.contains('locked'))return;
+ const f=$('#signKey');if(!f||! /^[A-Za-z0-9_-]{43}$/.test(f.value.trim())){toast('ولّد مفتاحاً آمناً أولاً أو ألصق مفتاحك الخاص');return}
+ if(!navigator.clipboard?.writeText){toast('افتح جمعيتي في Safari أو متصفح يدعم النسخ الآمن');return}
+ try{await navigator.clipboard.writeText(f.value.trim());toast('تم النسخ. احفظ المفتاح في مدير كلمات المرور ولا ترسله لأحد')}catch(_){toast('تعذر النسخ الآمن؛ جرّب Safari مباشرة')}
 }
 async function signingConnect(){
- try{if(!vaultEnabled||!vaultKey)throw Error('فعّل الخزنة المشفرة أولاً');if(!DEPLOYMENT||!deploymentMatch())throw Error('خدمة التوقيع تحتاج نسخة اختبار معزولة ومعتمدة');const input=$('#signKey'),key=input.value.trim(),epoch=vaultEpoch;input.value='';const origin=signingOrigin($('#signOrigin').value.trim());if(!/^[A-Za-z0-9_-]{43}$/.test(key))throw Error('مفتاح الخدمة غير صالح');const session={origin,key};await signingPost('check',{},session);if(epoch!==vaultEpoch||!vaultKey||document.body.classList.contains('locked'))throw Error('أعد فتح التطبيق');signingSession=session;startRemotePolling();close();render();toast('تم الاتصال بخدمة التوقيع')}catch(e){toast(e.message||'تعذر الاتصال')}
+ try{if(!vaultEnabled||!vaultKey)throw Error('فعّل الخزنة المشفرة أولاً');if(!DEPLOYMENT||!deploymentMatch())throw Error('خدمة التوقيع تحتاج نسخة اختبار معزولة ومعتمدة');const input=$('#signKey'),key=input.value.trim(),epoch=vaultEpoch;input.value='';const origin=signingOrigin($('#signOrigin').value.trim());if(!/^[A-Za-z0-9_-]{43}$/.test(key))throw Error('مفتاح الخدمة يجب أن يتكون من 43 حرفاً؛ اختر «إعداد المفتاح لأول مرة»');const session={origin,key};await signingPost('check',{},session);if(epoch!==vaultEpoch||!vaultKey||document.body.classList.contains('locked'))throw Error('أعد فتح التطبيق');signingSession=session;startRemotePolling();close();render();toast('تم الاتصال بخدمة التوقيع')}catch(e){toast(e.message||'تعذر الاتصال')}
 }
 const invitationToken=async(id,challenge,secret)=>enc64(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('jamiya-member-v2:'+id+':'+challenge+':'+secret))));
 function signLink(q){if(!q.challenge)throw Error('دعوة قديمة؛ ألغها وأنشئ رابطاً آمناً جديداً');return q.origin+'/sign#'+new URLSearchParams({id:q.id,t:q.challenge}).toString()}
@@ -1022,6 +1035,7 @@ function bulkPreview(){const p=$('#bulkP');if(!p)return;const L=parseBulk($('#bu
 document.addEventListener('input',e=>{if(e.target.id==='bulkT')bulkPreview()});
 function close(){
  resetProof();
+ const unconnectedKey=$('#signKey');if(unconnectedKey){unconnectedKey.value='';$('#sheet').innerHTML='';}
  const modal=$('#modal'),wasOpen=modal.classList.contains('open');
  modal.classList.remove('open');sheetChrome().forEach(el=>{el.inert=false});
  if(!wasOpen)return;
@@ -1160,6 +1174,8 @@ async function dispatch(t){
    case 'signsettings':signingSettings();return;
    case 'brandpick':$('#deliveryBrand')?.click();return;
    case 'proofpick':$('#proofFile')?.click();return;
+   case 'signkeygenerate':generateSigningKey();return;
+   case 'signkeycopy':await copySigningKey();return;
    case 'signconnect':signingConnect();return;
    case 'signdisconnect':signingSession=null;stopRemotePolling();close();render();toast('انقطع الاتصال');return;
    case 'remoteprepare':remotePrepare(id);return;

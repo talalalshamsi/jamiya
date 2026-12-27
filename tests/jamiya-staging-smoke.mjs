@@ -17,7 +17,7 @@ assert.equal(root.headers.get('x-frame-options')?.toUpperCase(),'DENY');
 assert.equal(root.headers.get('referrer-policy'),'no-referrer');
 assert.match(root.headers.get('cache-control')||'',/no-store/i);
 assert.match(root.headers.get('x-robots-tag')||'',/noindex/i);
-assert.equal(hash(Buffer.from(await root.text())),hash(Buffer.from(html)));pass('exact isolated owner HTML and deployed security headers');
+const deployedHtml=await root.text();assert.equal(hash(Buffer.from(deployedHtml)),hash(Buffer.from(html)));assert.ok(deployedHtml.includes('توليد مفتاح آمن')&&deployedHtml.includes('نسخ المفتاح'));pass('exact isolated owner HTML, local key setup and deployed security headers');
 for(const file of assetFiles){
  const r=await get(owner+'/'+file);
  assert.equal(r.status,200,file);assert.equal(hash(Buffer.from(await r.arrayBuffer())),hash(readFileSync(new URL('../'+file,import.meta.url))),file);

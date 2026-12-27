@@ -1,6 +1,7 @@
 import {pageHtml,pageJS} from './page.mjs';
 const tokenRE=/^[A-Za-z0-9_-]{43}$/,idRE=/^[A-Za-z0-9_-]{22}$/,hexRE=/^[0-9a-f]{64}$/;
-const INVITE_TTL=7*86400000, MAX_BODY=420000;
+const INVITE_TTL=7*86400000, MAX_BODY=420000, MAX_DEVICES=5;
+const labelRE=/^[\p{L}\p{N} ._-]{1,40}$/u;
 const te=new TextEncoder();
 const headers={'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Permissions-Policy':'camera=(), microphone=(), geolocation=()','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"};
 const hash=async s=>new Uint8Array(await crypto.subtle.digest('SHA-256',te.encode(s)));
@@ -26,10 +27,20 @@ async function rateCheck(req,env,kind){const ip=req.headers.get('CF-Connecting-I
  const key=await crypto.subtle.importKey('raw',te.encode(env.RATE_SECRET),{name:'HMAC',hash:'SHA-256'},false,['sign']);const digest=hex(new Uint8Array(await crypto.subtle.sign('HMAC',key,te.encode('jamiya-rate-v1:'+kind+':'+ip))));
  const r=await env.RATE_LIMITER.limit({key:'jamiya-'+kind+':'+digest});if(!r||r.success!==true)fail(429,'محاولات كثيرة، حاول بعد دقيقة')
 }
-async function ownerAuth(req,env){
+// Two owner credentials:
+// - OWNER_KEY (admin): kept by the owner in a password manager, used only to link or revoke devices.
+// - Device token: one per linked device, stored encrypted inside that device's vault, revocable on its own.
+function bearer(req){const v=req.headers.get('Authorization')||'';return v.startsWith('Bearer ')?v.slice(7):''}
+async function adminAuth(req,env){
  if(!tokenRE.test(env.OWNER_KEY||''))fail(503,'خدمة التوقيع غير مهيأة');
- const v=req.headers.get('Authorization')||'',key=v.startsWith('Bearer ')?v.slice(7):'';
- if(!tokenRE.test(key)||!equal(await hash(key),await hash(env.OWNER_KEY)))fail(401,'الدخول غير مصرح');
+ const key=bearer(req);if(!tokenRE.test(key)||!equal(await hash(key),await hash(env.OWNER_KEY)))fail(401,'الدخول غير مصرح');
+}
+async function deviceAuth(req,env){
+ const v=req.headers.get('Authorization')||'',raw=v.startsWith('Device ')?v.slice(7):'',[device,token]=raw.split('.');
+ if(!idRE.test(device||'')||!tokenRE.test(token||''))fail(401,'الدخول غير مصرح');
+ const row=await first(env,'SELECT token_hash,revoked_at FROM jamiya_devices WHERE id=?',device);
+ if(!row||row.revoked_at||!hexRE.test(row.token_hash||'')||!equal(te.encode(hex(await hash(token))),te.encode(row.token_hash)))fail(401,'الجهاز غير مرتبط أو أُلغي ربطه');
+ return device
 }
 const first=(env,sql,...args)=>env.DB.prepare(sql).bind(...args).first();
 const run=(env,sql,...args)=>env.DB.prepare(sql).bind(...args).run();
@@ -46,10 +57,35 @@ export default {async fetch(req,env){
   if(req.method==='OPTIONS')return new Response(null,{status:204,headers:{...headers,'Access-Control-Allow-Origin':allowed,'Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'Content-Type, Authorization','Access-Control-Max-Age':'600','Vary':'Origin'}});
   if(req.method!=='POST')fail(405,'طريقة الطلب غير مسموحة');
   await rateCheck(req,env,owner?'owner':'member');
-  if(owner)await ownerAuth(req,env);
+  const admin=['/api/owner/admin/check','/api/owner/device/enroll','/api/owner/device/list','/api/owner/device/revoke'].includes(path);
+  let device=null;
+  if(admin)await adminAuth(req,env);else if(owner)device=await deviceAuth(req,env);
   if(!env.DB)fail(503,'خدمة التوقيع غير مهيأة');
   const b=await read(req),now=Date.now();
-  if(path==='/api/owner/check'){await first(env,'SELECT id FROM jamiya_signatures LIMIT 1');return json({ok:true},200,allowed)}
+  if(path==='/api/owner/admin/check'){await first(env,'SELECT id FROM jamiya_devices LIMIT 1');return json({ok:true},200,allowed)}
+  if(path==='/api/owner/device/enroll'){
+   if(!idRE.test(b.device||'')||!hexRE.test(b.tokenHash||'')||typeof b.label!=='string'||!labelRE.test(b.label.trim()))fail(400,'بيانات الجهاز غير صالحة');
+   const active=await first(env,'SELECT COUNT(*) AS n FROM jamiya_devices WHERE revoked_at IS NULL');if(Number(active?.n||0)>=MAX_DEVICES)fail(409,'وصلت للحد الأعلى للأجهزة؛ ألغِ ربط جهاز قديم أولاً');
+   const r=await run(env,'INSERT INTO jamiya_devices (id,token_hash,label,created_at) VALUES (?,?,?,?) ON CONFLICT(id) DO NOTHING',b.device,b.tokenHash,b.label.trim(),now);
+   if(r.meta.changes!==1)fail(409,'الجهاز مسجل مسبقاً');
+   return json({device:b.device,linkedAt:now},200,allowed)
+  }
+  if(path==='/api/owner/device/list'){
+   const {results=[]}=await env.DB.prepare('SELECT id,label,created_at,last_used_at,revoked_at FROM jamiya_devices ORDER BY created_at LIMIT 50').bind().all();
+   const rows=results.map(r=>({device:r.id,label:r.label,linkedAt:r.created_at,lastUsedAt:r.last_used_at,revokedAt:r.revoked_at}));
+   return json({devices:rows},200,allowed)
+  }
+  if(path==='/api/owner/device/revoke'){
+   if(!idRE.test(b.device||''))fail(400,'معرف غير صالح');
+   await run(env,'UPDATE jamiya_devices SET revoked_at=? WHERE id=? AND revoked_at IS NULL',now,b.device);
+   const r=await first(env,'SELECT revoked_at FROM jamiya_devices WHERE id=?',b.device);if(!r)fail(404,'الجهاز غير موجود');
+   return json({status:'revoked'},200,allowed)
+  }
+  if(path==='/api/owner/device/unlink'){
+   await run(env,'UPDATE jamiya_devices SET revoked_at=? WHERE id=? AND revoked_at IS NULL',now,device);
+   return json({status:'revoked'},200,allowed)
+  }
+  if(path==='/api/owner/check'){await run(env,'UPDATE jamiya_devices SET last_used_at=? WHERE id=?',now,device);return json({ok:true},200,allowed)}
   if(!idRE.test(b.id||''))fail(400,'معرف غير صالح');
   if(path==='/api/owner/create'){
    if(!hexRE.test(b.tokenHash||'')||!sealed(b.cipher,90000))fail(400,'دعوة غير صالحة');

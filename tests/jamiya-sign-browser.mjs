@@ -7,7 +7,8 @@ import {randomBytes,createHash,webcrypto} from 'node:crypto';
 import {chromium,webkit} from 'playwright';
 import worker from '../signing/worker.mjs';
 const engine=process.argv[2]||'chromium',db=new DatabaseSync(':memory:');
-db.exec(readFileSync(new URL('../signing/migrations/0001_signatures.sql',import.meta.url),'utf8'));
+db.exec(readFileSync(new URL('../signing/migrations/0001_signatures.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../signing/migrations/0002_devices.sql',import.meta.url),'utf8'));
+const dev=randomBytes(16).toString('base64url'),devToken=randomBytes(32).toString('base64url');db.prepare('INSERT INTO jamiya_devices (id,token_hash,label,created_at) VALUES (?,?,?,?)').run(dev,createHash('sha256').update(devToken).digest('hex'),'synthetic',Date.now());
 const env={LOCAL_TEST:'1',RATE_SECRET:randomBytes(32).toString('base64url'),RATE_LIMITER:{limit:async()=>({success:true})},OWNER_KEY:randomBytes(32).toString('base64url'),DB:{prepare(sql){return {bind(...args){const s=db.prepare(sql);return {first:async()=>s.get(...args)||null,run:async()=>({meta:{changes:Number(s.run(...args).changes)}})}}}}}};
 let origin;
 const server=http.createServer(async(req,res)=>{
@@ -20,7 +21,7 @@ const iv=randomBytes(12),cipher=iv.toString('base64url')+'.'+Buffer.from(await w
 let browser;
 try{
  await new Promise(r=>server.listen(0,'127.0.0.1',r));origin='http://127.0.0.1:'+server.address().port;env.APP_ORIGIN='https://owner.synthetic.example';env.SIGNING_ORIGIN=origin;
- const call=(name,body)=>worker.fetch(new Request(origin+'/api/owner/'+name,{method:'POST',headers:{Origin:env.APP_ORIGIN,Authorization:'Bearer '+env.OWNER_KEY,'Content-Type':'application/json'},body:JSON.stringify(body)}),env);
+ const call=(name,body)=>worker.fetch(new Request(origin+'/api/owner/'+name,{method:'POST',headers:{Origin:env.APP_ORIGIN,Authorization:'Device '+dev+'.'+devToken,'Content-Type':'application/json'},body:JSON.stringify(body)}),env);
  assert.equal((await call('create',{id,tokenHash:createHash('sha256').update(token).digest('hex'),cipher})).status,200);
  browser=await ({chromium,webkit}[engine]).launch(engine==='chromium'&&process.env.JAMIYA_CHROMIUM_PATH?{executablePath:process.env.JAMIYA_CHROMIUM_PATH}:{});const ctx=await browser.newContext({viewport:{width:390,height:844},hasTouch:true});const page=await ctx.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
  const url=origin+'/sign#'+new URLSearchParams({id,t:challenge});

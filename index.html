@@ -286,7 +286,7 @@ const NAV=[
 ];
 let tab='home', payIdx=null, payFilter='all';
 
-function blank(){const d=new Date();return {name:'جمعيتي',amount:1000,start:d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'),day:5,payDay:6,manager:'',mgrSig:'',members:[],months:[],payments:{},paidOut:{},outSig:{},seq:1,target:10,reminded:{},tpl:{},lastMethod:'تحويل',schedSent:false}}
+function blank(){const d=new Date();return {name:'جمعيتي',amount:1000,start:d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'),day:5,payDay:6,manager:'',mgrSig:'',members:[],months:[],payments:{},paidOut:{},outSig:{},seq:1,target:0,reminded:{},tpl:{},lastMethod:'تحويل',schedSent:false}}
 const plain=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
 const finiteMoney=v=>typeof v==='number'&&Number.isFinite(v)&&v>0&&Number.isSafeInteger(Math.round(v*100))&&Math.abs(v*100-Math.round(v*100))<1e-6;
 const validMonth=v=>typeof v==='string'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(v);
@@ -533,10 +533,15 @@ const termsVersion=()=>S.termsVersion||1;
 function termsSections(){const defaults=defaultTermsSections();return S.customTerms?[defaults[0],...S.customTerms]:defaults}
 const agreedCurrent=m=>!!m.agreed&&(m.agreementVersion||1)===termsVersion()&&(!m.agreementSnapshot||m.agreementSnapshot.legacy||JSON.stringify({...m.agreementSnapshot,capturedAt:null})===JSON.stringify({...termsSnapshot(m),capturedAt:null}));
 function termsSnapshot(m){return {version:termsVersion(),sections:JSON.parse(JSON.stringify(termsSections())),member:m.name,shares:shareTxt(m.shares),phone:m.phone||'',due:money(due(m)),months:monthsOf(m.id).map(fmtM).join('، '),association:S.name,capturedAt:new Date().toISOString()}}
+// Tamper evidence for a saved agreement: SHA-256 over what was signed, who signed, when, and the signature or signed file.
+// It detects later edits to the record; it is not a legal identity proof.
+async function agreementSeal(m){const p=m.termsSignedProof;return hexHash(JSON.stringify(['jamiya-agreement-v1',m.id,m.agreed||'',m.sig||'',m.agreementVersion||1,m.agreementSnapshot?snapshotText(m.agreementSnapshot):'',p?await hexHash(p.data||''):'',m.termsReceivedAt||'']))}
+async function sealAgreement(m){m.agreementSeal=await agreementSeal(m)}
+async function sealState(m){if(!m?.agreed)return '';if(!m.agreementSeal)return 'none';return (await agreementSeal(m))===m.agreementSeal?'ok':'bad'}
 function keepAgreement(m){
  if(!m.agreed)return;
  const history=m.agreementHistory=m.agreementHistory||[];
- history.push({agreed:m.agreed,sig:m.sig||'',version:m.agreementVersion||1,snapshot:m.agreementSnapshot||{...termsSnapshot(m),legacy:true},proof:m.termsSignedProof||null,receivedAt:m.termsReceivedAt||null});
+ history.push({agreed:m.agreed,sig:m.sig||'',version:m.agreementVersion||1,snapshot:m.agreementSnapshot||{...termsSnapshot(m),legacy:true},proof:m.termsSignedProof||null,receivedAt:m.termsReceivedAt||null,seal:m.agreementSeal||null});
 }
 function editTerms(){
  const L=termsSections().slice(1);
@@ -568,13 +573,14 @@ function snapshotText(q){
 function signingOrigin(raw){const u=new URL(raw);if(DEPLOYMENT&&u.origin!==DEPLOYMENT.signingOrigin)throw Error('عنوان خدمة غير معتمد لجمعيتي');if(u.protocol!=='https:'||u.username||u.password||u.pathname!=='/'||u.search||u.hash)throw Error('أدخل عنوان HTTPS للخادم فقط');return u.origin}
 async function signingPost(path,body,session=signingSession){
  if(!session||path!=='check'&&session!==signingSession)throw Error('اربط خدمة التوقيع الآمن من الإعدادات أولاً');if(DEPLOYMENT&&(!vaultKey||!deploymentMatch()||session.origin!==DEPLOYMENT.signingOrigin))throw Error('خدمة التوقيع غير معتمدة لهذه النسخة');
- const r=await fetch(session.origin+'/api/owner/'+path,{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+session.key},body:JSON.stringify(body),credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer',...(typeof AbortSignal!=='undefined'&&AbortSignal.timeout?{signal:AbortSignal.timeout(15000)}:{})});
+ const r=await fetch(session.origin+'/api/owner/'+path,{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Device '+session.device+'.'+session.token},body:JSON.stringify(body),credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer',...(typeof AbortSignal!=='undefined'&&AbortSignal.timeout?{signal:AbortSignal.timeout(15000)}:{})});
  let o;try{o=await r.json()}catch(_){throw Error('استجابة خادم التوقيع غير صالحة')}
  if(!r.ok)throw Error(o.message||'تعذر الاتصال بخادم التوقيع');return o
 }
 function signingSettings(){
- const canSetup=!!DEPLOYMENT&&deploymentMatch()&&vaultEnabled&&!!vaultKey;
- sheet(`<h2>ربط خدمة التوقيع الآمن</h2><div class="mute">مفتاح مسؤول الخدمة مختلف عن كلمة مرور الخزنة ورمز العضو. يبقى في ذاكرة الجلسة فقط ولا يدخل في النسخة الاحتياطية.</div><label for="signOrigin">عنوان الخدمة HTTPS</label><input id="signOrigin" type="url" value="${esc(DEPLOYMENT?.signingOrigin||signingSession?.origin||'')}" ${DEPLOYMENT?'readonly':''} placeholder="https://"><label for="signKey">مفتاح مسؤول الخدمة (43 حرفاً)</label><input id="signKey" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" dir="ltr" placeholder="ألصق مفتاح الخدمة الخاص بك">${canSetup?`<details class="smore"><summary>إعداد المفتاح لأول مرة</summary><p class="mute">١. ولّد مفتاحاً عشوائياً على جهازك وانسخه واحفظه في مدير كلمات المرور. لا ترسله في المحادثات أو للأعضاء.</p><div class="actions"><button class="btn sec" data-act="signkeygenerate">توليد مفتاح آمن</button><button class="btn sec" data-act="signkeycopy">نسخ المفتاح</button></div><p class="mute">٢. في Cloudflare افتح خدمة التوقيع ${esc(new URL(DEPLOYMENT.signingOrigin).hostname.split('.')[0])} ← Settings ← Variables and Secrets. استبدل OWNER_KEY بنوع Secret بالمفتاح الذي أنشأته. لا تعدّل RATE_SECRET. التوليد هنا لا يغيّر الخادم.</p><p class="mute">٣. ارجع إلى جمعيتي، افتح الخزنة وألصق المفتاح هنا ثم اضغط «تحقق واتصل». فتح تطبيق آخر قد يقفل الخزنة ويزيل المفتاح من الجلسة؛ احفظه أولاً.</p></details>`:''}<div class="actions"><button class="btn" data-act="signconnect">تحقق واتصل</button><button class="btn icon" data-act="signdisconnect">قطع الاتصال</button><button class="btn icon" data-act="close">إغلاق</button></div>`)
+ const canSetup=!!DEPLOYMENT&&deploymentMatch()&&vaultEnabled&&!!vaultKey,linked=!!signingSession;
+ const status=linked?`<div class="card"><b>هذا الجهاز مرتبط</b><div class="mute">${esc(signingSession.label)} · منذ ${esc(sentLabel(new Date(signingSession.linkedAt).toISOString()))}. يتصل تلقائياً بعد فتح الخزنة.</div><div class="actions"><button class="btn red sm" data-act="signunlink">إلغاء ربط هذا الجهاز</button></div></div>`:'';
+ sheet(`<h2>ربط خدمة التوقيع الآمن</h2><div class="mute">مفتاح مسؤول الخدمة يُستخدم مرة واحدة لربط الجهاز ولا يُحفظ. بعد الربط يحتفظ الجهاز برمز خاص فيه مشفّر داخل الخزنة، ولا يدخل في النسخة الاحتياطية.</div>${status}${linked?'':`<label for="signOrigin">عنوان الخدمة HTTPS</label><input id="signOrigin" type="url" value="${esc(DEPLOYMENT?.signingOrigin||'')}" ${DEPLOYMENT?'readonly':''} placeholder="https://"><label for="signLabel">اسم هذا الجهاز</label><input id="signLabel" maxlength="40" value="آيفون مسؤول الجمعية"><label for="signKey">مفتاح مسؤول الخدمة (43 حرفاً)</label><input id="signKey" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" dir="ltr" placeholder="ألصق مفتاح الخدمة الخاص بك">`}${canSetup&&!linked?`<details class="smore"><summary>إعداد المفتاح لأول مرة</summary><p class="mute">١. ولّد مفتاحاً عشوائياً على جهازك وانسخه واحفظه في مدير كلمات المرور. لا ترسله في المحادثات أو للأعضاء.</p><div class="actions"><button class="btn sec" data-act="signkeygenerate">توليد مفتاح آمن</button><button class="btn sec" data-act="signkeycopy">نسخ المفتاح</button></div><p class="mute">٢. في Cloudflare افتح خدمة التوقيع ${esc(new URL(DEPLOYMENT.signingOrigin).hostname.split('.')[0])} ← Settings ← Variables and Secrets. استبدل OWNER_KEY بنوع Secret بالمفتاح الذي أنشأته. لا تعدّل RATE_SECRET. التوليد هنا لا يغيّر الخادم.</p><p class="mute">٣. ارجع إلى جمعيتي، افتح الخزنة وألصق المفتاح هنا ثم اضغط «ربط هذا الجهاز».</p></details>`:''}<details class="smore"><summary>إدارة الأجهزة المرتبطة</summary><p class="mute">إذا ضاع جهاز، ألغِ ربطه من هنا بمفتاح مسؤول الخدمة من جهاز ثاني.</p><label for="adminKey">مفتاح مسؤول الخدمة</label><input id="adminKey" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" dir="ltr"><div class="actions"><button class="btn sec" data-act="signdevices">عرض الأجهزة</button></div><div id="deviceList"></div></details><div class="actions">${linked?'':'<button class="btn" data-act="signconnect">ربط هذا الجهاز</button>'}<button class="btn icon" data-act="close">إغلاق</button></div>`)
 }
 function generateSigningKey(){
  if(!DEPLOYMENT||!deploymentMatch()||!vaultEnabled||!vaultKey||document.body.classList.contains('locked'))return;
@@ -588,8 +594,62 @@ async function copySigningKey(){
  if(!navigator.clipboard?.writeText){toast('افتح جمعيتي في Safari أو متصفح يدعم النسخ الآمن');return}
  try{await navigator.clipboard.writeText(f.value.trim());toast('تم النسخ. احفظ المفتاح في مدير كلمات المرور ولا ترسله لأحد')}catch(_){toast('تعذر النسخ الآمن؛ جرّب Safari مباشرة')}
 }
+// Device link record: separate from the association data, sealed with the open vault key, never exported.
+const DKEY='jamiya-device-v1';
+async function sealDevice(rec){const iv=crypto.getRandomValues(new Uint8Array(12)),aad=new TextEncoder().encode(DKEY+':'+vaultSalt),c=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:aad},vaultKey,new TextEncoder().encode(JSON.stringify(rec)));return JSON.stringify({format:DKEY,salt:vaultSalt,iv:enc64(iv),cipher:enc64(new Uint8Array(c))})}
+async function openDevice(){
+ const raw=localStorage.getItem(DKEY);if(!raw||!vaultKey)return null;
+ const o=JSON.parse(raw);if(!plain(o)||o.format!==DKEY||o.salt!==vaultSalt)throw Error('stale');
+ const out=await crypto.subtle.decrypt({name:'AES-GCM',iv:dec64(o.iv),additionalData:new TextEncoder().encode(DKEY+':'+vaultSalt)},vaultKey,dec64(o.cipher));
+ const r=JSON.parse(new TextDecoder().decode(out));
+ if(!plain(r)||!/^[A-Za-z0-9_-]{22}$/.test(r.device)||!/^[A-Za-z0-9_-]{43}$/.test(r.token)||signingOrigin(r.origin)!==r.origin)throw Error('invalid');return r
+}
+async function adminPost(origin,key,path,body){
+ if(!/^[A-Za-z0-9_-]{43}$/.test(key))throw Error('مفتاح الخدمة يجب أن يتكون من 43 حرفاً');
+ const r=await fetch(origin+'/api/owner/'+path,{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+key},body:JSON.stringify(body),credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer',...(typeof AbortSignal!=='undefined'&&AbortSignal.timeout?{signal:AbortSignal.timeout(15000)}:{})});
+ let o;try{o=await r.json()}catch(_){throw Error('استجابة خادم التوقيع غير صالحة')}if(!r.ok)throw Error(o.message||'تعذر الاتصال بخادم التوقيع');return o
+}
 async function signingConnect(){
- try{if(!vaultEnabled||!vaultKey)throw Error('فعّل الخزنة المشفرة أولاً');if(!DEPLOYMENT||!deploymentMatch())throw Error('خدمة التوقيع تحتاج نسخة اختبار معزولة ومعتمدة');const input=$('#signKey'),key=input.value.trim(),epoch=vaultEpoch;input.value='';const origin=signingOrigin($('#signOrigin').value.trim());if(!/^[A-Za-z0-9_-]{43}$/.test(key))throw Error('مفتاح الخدمة يجب أن يتكون من 43 حرفاً؛ اختر «إعداد المفتاح لأول مرة»');const session={origin,key};await signingPost('check',{},session);if(epoch!==vaultEpoch||!vaultKey||document.body.classList.contains('locked'))throw Error('أعد فتح التطبيق');signingSession=session;startRemotePolling();close();render();toast('تم الاتصال بخدمة التوقيع')}catch(e){toast(e.message||'تعذر الاتصال')}
+ try{if(!vaultEnabled||!vaultKey)throw Error('فعّل الخزنة المشفرة أولاً');if(!DEPLOYMENT||!deploymentMatch())throw Error('خدمة التوقيع تحتاج نسخة اختبار معزولة ومعتمدة');if(signingSession)throw Error('هذا الجهاز مرتبط مسبقاً');
+  const input=$('#signKey'),key=input.value.trim(),epoch=vaultEpoch,salt=vaultSalt;input.value='';const origin=signingOrigin($('#signOrigin').value.trim()),label=($('#signLabel')?.value||'').trim()||'جهاز مسؤول الجمعية';
+  if(!/^[\p{L}\p{N} ._-]{1,40}$/u.test(label))throw Error('اسم الجهاز: حروف وأرقام فقط، حتى 40 حرفاً');
+  const rec={origin,device:rand64(16),token:rand64(32),label,linkedAt:Date.now()};
+  await adminPost(origin,key,'device/enroll',{device:rec.device,tokenHash:await hexHash(rec.token),label});
+  const sealed=await sealDevice(rec);
+  if(epoch!==vaultEpoch||salt!==vaultSalt||!vaultKey||document.body.classList.contains('locked')){await adminPost(origin,key,'device/revoke',{device:rec.device}).catch(()=>{});throw Error('أُغلقت الخزنة أثناء الربط؛ لم يُحفظ الربط. أعد المحاولة')}
+  try{localStorage.setItem(DKEY,sealed)}catch(e){await adminPost(origin,key,'device/revoke',{device:rec.device}).catch(()=>{});throw Error('تعذر حفظ الربط على الجهاز؛ أُلغي من الخادم')}
+  const session={origin,device:rec.device,token:rec.token,label,linkedAt:rec.linkedAt};await signingPost('check',{},session);
+  signingSession=session;startRemotePolling();close();render();toast('تم ربط الجهاز. يتصل تلقائياً كل ما تفتح الخزنة')
+ }catch(e){toast(e.message||'تعذر الربط')}
+}
+let deviceNotice='';
+async function autoConnectDevice(){
+ if(!vaultKey||signingSession)return;const epoch=vaultEpoch;let rec;
+ try{rec=await openDevice()}catch(_){deviceNotice='تعذر قراءة ربط هذا الجهاز؛ اربطه من جديد من الإعدادات';return}
+ if(!rec||epoch!==vaultEpoch)return;
+ if(DEPLOYMENT&&rec.origin!==DEPLOYMENT.signingOrigin){deviceNotice='ربط الجهاز لخدمة غير معتمدة لهذه النسخة';return}
+ const session={origin:rec.origin,device:rec.device,token:rec.token,label:rec.label,linkedAt:rec.linkedAt};
+ signingSession=session;startRemotePolling();
+ try{await signingPost('check',{},session)}catch(e){
+  if(/غير مرتبط|غير مصرح/.test(e.message||'')&&session===signingSession){signingSession=null;stopRemotePolling();try{localStorage.removeItem(DKEY)}catch(_){}toast('أُلغي ربط هذا الجهاز من الخادم؛ اربطه من جديد إذا تحتاج');render()}
+  // offline or server down: keep the session, checks retry quietly
+ }
+}
+async function deviceUnlink(){
+ const session=signingSession;if(!session)return;
+ if(!confirm('إلغاء ربط هذا الجهاز؟ الخادم يبطل رمزه، وتحتاج مفتاح مسؤول الخدمة لربطه من جديد. التوقيعات المحفوظة لا تتأثر.'))return;
+ try{await signingPost('device/unlink',{},session)}catch(e){if(!/غير مرتبط|غير مصرح/.test(e.message||'')){toast('تعذر الوصول للخادم؛ لم يُلغَ الربط. حاول لما يرجع الإنترنت');return}}
+ try{localStorage.removeItem(DKEY)}catch(_){}signingSession=null;stopRemotePolling();close();render();toast('تم إلغاء ربط هذا الجهاز من الخادم')
+}
+async function showDevices(){
+ const f=$('#adminKey'),key=(f?.value||'').trim(),box=$('#deviceList');if(!box)return;
+ const origin=DEPLOYMENT?.signingOrigin||signingSession?.origin;if(!origin){toast('عنوان الخدمة غير معروف');return}
+ try{const r=await adminPost(origin,key,'device/list',{});box.innerHTML=r.devices.length?r.devices.map(d=>`<div class="row between" style="margin-top:8px"><div><b>${esc(d.label)}</b><div class="mute">${d.revokedAt?'ملغى':'مرتبط'}${signingSession?.device===d.device?' · هذا الجهاز':''}</div></div>${d.revokedAt?'':`<button class="btn red sm" data-act="devrevoke" data-dev="${esc(d.device)}">إلغاء</button>`}</div>`).join(''):'<div class="mute">ما فيه أجهزة مرتبطة</div>'}catch(e){toast(e.message||'تعذر عرض الأجهزة')}
+}
+async function deviceRevoke(dev){
+ const key=($('#adminKey')?.value||'').trim(),origin=DEPLOYMENT?.signingOrigin||signingSession?.origin;if(!origin||!/^[A-Za-z0-9_-]{22}$/.test(dev||''))return;
+ if(!confirm('إلغاء ربط هذا الجهاز من الخادم؟'))return;
+ try{await adminPost(origin,key,'device/revoke',{device:dev});if(signingSession?.device===dev){try{localStorage.removeItem(DKEY)}catch(_){}signingSession=null;stopRemotePolling()}await showDevices();toast('تم إلغاء ربط الجهاز')}catch(e){toast(e.message||'تعذر الإلغاء')}
 }
 const invitationToken=async(id,challenge,secret)=>enc64(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('jamiya-member-v2:'+id+':'+challenge+':'+secret))));
 function signLink(q){if(!q.challenge)throw Error('دعوة قديمة؛ ألغها وأنشئ رابطاً آمناً جديداً');return q.origin+'/sign#'+new URLSearchParams({id:q.id,t:q.challenge}).toString()}
@@ -913,7 +973,7 @@ function addMember(name,phone,shares){S.members.push({id:Date.now().toString(36)
 function stepsCard(){
  const n=totalShares(),L=[
   [S.manager&&S.amount,'إعدادات الجمعية واسمك','set','mute'],
-  S.target?[n>=S.target,`الأعضاء: ${n} من ${S.target} أسهم`,'mem',n<S.target?`باقي ${S.target-n} للاكتمال`:'']:[S.members.length>0,'إضافة الأعضاء','mem',''],
+  [S.members.length>0,'إضافة الأعضاء','mem',n?`${n} أسهم حالياً`:''],
   [!!S.mgrSig,'توقيعك على الإيصالات','set',''],
   [S.members.length&&S.members.every(agreedCurrent),'توقيع الأعضاء على الشروط','mem',S.members.length?`${S.members.filter(agreedCurrent).length} من ${S.members.length}`:''],
   [S.schedSent,'ترتيب جدول الاستلام وإرساله','sched','']];
@@ -991,9 +1051,9 @@ function vSched(){
 function schedText(){return `جدول استلام جمعية «${S.name}» (مبلغ الاستلام ${money(pot())})\n`+S.months.map((_,i)=>`${i+1}. ${fmtM(i)}: ${recipNames(i)}${isSplit(i)?' (نص لكل واحد)':''}`).join('\n')}
 
 function vMem(){
- const n=totalShares(),pc=S.target?Math.min(100,Math.round(n/S.target*100)):0,sg=S.members.filter(agreedCurrent).length;
- return `${halfWarn()}<div class="card"><div class="row between"><div><div class="mute">الأسهم</div><div class="big">${n}${S.target?` <span class="mute" style="font-size:16px">من ${S.target}</span>`:''}</div></div><div style="text-align:left"><div class="mute">وقّعوا الشروط</div><div class="big">${sg}<span class="mute" style="font-size:16px"> من ${S.members.length}</span></div></div></div>
-  ${S.target?`<div class="bar"><i style="width:${pc}%"></i></div><div class="mute" style="font-size:13px">${n<S.target?`باقي ${S.target-n} للاكتمال`:n>S.target?`زايد ${n-S.target} عن المطلوب`:'اكتمل العدد ✓'}</div>`:''}
+ const n=totalShares(),sg=S.members.filter(agreedCurrent).length;
+ return `${halfWarn()}<div class="card"><div class="row between"><div><div class="mute">الأسهم</div><div class="big">${n}</div></div><div style="text-align:left"><div class="mute">وقّعوا الشروط</div><div class="big">${sg}<span class="mute" style="font-size:16px"> من ${S.members.length}</span></div></div></div>
+  <div class="mute" style="font-size:13px">الجمعية تمشي على عدد الأسهم الموجود: مبلغ الاستلام ${money(pot())} ومدتها ${S.months.length} شهور</div>
   <div class="row" style="gap:8px;margin-top:14px"><button class="btn grow" data-act="addsheet" ${hasFinancial()||scheduleApproved()?'disabled':''}>+ إضافة عضو</button><button class="btn sec" data-act="bulk" ${hasFinancial()||scheduleApproved()?'disabled':''}>مجموعة</button></div></div>
  <div class="card list">${S.members.length?S.members.map(m=>`<div class="item" style="flex-wrap:wrap">${avatar(m)}<button type="button" class="grow member-log" data-act="log" data-id="${m.id}"><span class="name">${esc(m.name)}</span><span class="mute">${money(due(m))} شهرياً · عرض السجل</span></button><button class="btn sec sm" data-act="edit" data-id="${m.id}">تعديل</button>
   <div class="row between" style="width:100%;padding-inline-start:54px">${agreedCurrent(m)?`<span class="chip">✓ وقّع ${fmtD(parseIso(m.agreed))}</span>`:m.agreed?'<span class="chip gold">يتطلب اعتماد الإصدار الجديد</span>':'<span class="chip red">ما وقّع</span>'}<div class="row" style="gap:6px;background:#f6f4ef;border-radius:12px;padding:3px"><button class="btn icon sm" style="background:#fff" data-act="sh-" data-id="${m.id}" aria-label="نص سهم أقل" ${m.shares<=0.5||hasFinancial()||scheduleApproved()?'disabled':''}>−</button><b style="min-width:70px;text-align:center;font-size:14px">${shareTxt(m.shares)}</b><button class="btn icon sm" style="background:#fff" data-act="sh+" data-id="${m.id}" aria-label="نص سهم أكثر" ${hasFinancial()||scheduleApproved()?'disabled':''}>+</button></div></div></div>`).join(''):'<div class="empty">ما فيه أعضاء للحين</div>'}</div>`;
@@ -1004,7 +1064,7 @@ function vSet(){
   <label for="sName">اسم الجمعية</label><input id="sName" value="${esc(S.name)}">
   <div class="grid2"><div><label for="sAmt">قيمة السهم الشهرية (د.إ)</label><input id="sAmt" ${hasFinancial()||scheduleApproved()?'disabled':''} type="number" min="1" step="0.02" inputmode="decimal" value="${S.amount}"></div><div><label for="sStart">شهر البداية</label><input id="sStart" ${hasFinancial()||scheduleApproved()?'disabled':''} type="month" value="${S.start}"></div></div>
   <div class="grid2"><div><label for="sDay">آخر يوم للدفع</label><input id="sDay" ${hasFinancial()||scheduleApproved()?'disabled':''} type="number" min="1" max="27" inputmode="numeric" value="${S.day}"></div><div><label for="sPay">يوم التسليم</label><input id="sPay" ${hasFinancial()||scheduleApproved()?'disabled':''} type="number" min="2" max="28" inputmode="numeric" value="${S.payDay}"></div></div>
-  <div class="grid2"><div><label for="sMgr">مسؤول الجمعية</label><input id="sMgr" value="${esc(S.manager||'')}" placeholder="اسمك"></div><div><label for="sTarget">عدد الأسهم المطلوب</label><input id="sTarget" type="number" min="1" inputmode="numeric" value="${S.target||''}"></div></div>
+  <label for="sMgr">مسؤول الجمعية</label><input id="sMgr" value="${esc(S.manager||'')}" placeholder="اسمك">
   <div style="margin-top:12px"><button class="btn" data-act="saveset">حفظ</button></div></div>
  <div class="card"><div class="row between"><div><h2 style="margin:0">رسائل الواتساب</h2><div class="mute">التذكير الودّي، المتأخر، تبليغ المستلم، والشكر</div></div><button class="btn sec sm" data-act="gotpl">تعديل</button></div></div>
  <div class="card"><div class="row between"><div><h2 style="margin:0">توقيعك</h2><div class="mute">ينحط على الإيصالات وملف الشروط</div></div>${S.mgrSig?`<img src="${S.mgrSig}" alt="توقيعك" style="height:44px;max-width:120px;object-fit:contain">`:''}</div><div style="margin-top:10px"><button class="btn ${S.mgrSig?'sec':''} sm" data-act="mgrsig">${S.mgrSig?'تغيير التوقيع':'إضافة توقيعك ✍'}</button></div></div>
@@ -1035,7 +1095,7 @@ function bulkPreview(){const p=$('#bulkP');if(!p)return;const L=parseBulk($('#bu
 document.addEventListener('input',e=>{if(e.target.id==='bulkT')bulkPreview()});
 function close(){
  resetProof();
- const unconnectedKey=$('#signKey');if(unconnectedKey){unconnectedKey.value='';$('#sheet').innerHTML='';}
+ const adminField=$('#adminKey');if(adminField)adminField.value='';const unconnectedKey=$('#signKey');if(unconnectedKey){unconnectedKey.value='';$('#sheet').innerHTML='';}
  const modal=$('#modal'),wasOpen=modal.classList.contains('open');
  modal.classList.remove('open');sheetChrome().forEach(el=>{el.inert=false});
  if(!wasOpen)return;
@@ -1090,11 +1150,12 @@ async function remotePurge(id){
  if(remoteBusy.has(id))return;remoteBusy.add(id);try{const result=await signingPost('delete',{id:q.id,confirm:true},session);if(result.status!=='deleted'||session!==signingSession)throw Error('لم يتم تأكيد الحذف في هذه الجلسة؛ أعد التحقق');await writing(async()=>{const current=mem(id)?.remoteInvite;if(current?.id!==q.id)throw Error('تغيرت الدعوة؛ النسخة المحلية لم تُحذف');current.serverDeletedAt=new Date().toISOString();if(vaultEnabled)await save();else save();render();showEdit(id);toast('أزيلت نسخة الخادم وبقي السجل المحلي')})}finally{remoteBusy.delete(id)}
 }
 
-function showEdit(id){
+function showEdit(id){showEditBase(id);const m=mem(id);sealState(m).then(v=>{const el=$('#sealState');if(!el||!v)return;el.textContent=v==='ok'?'· المستند سليم ✓':v==='bad'?'· تغيّر السجل بعد التوقيع ⚠':'· بدون ختم (توقيع قديم)';if(v==='bad')el.style.color='var(--red,#b3261e)'}).catch(()=>{})}
+function showEditBase(id){
  const m=mem(id),got=started()||hasFinancial()||scheduleApproved();
  sheet(`<div class="row between"><h2 style="margin:0">${esc(m.name)}</h2><button class="btn icon" data-act="close" aria-label="إغلاق">✕</button></div>
  <label for="eName">الاسم</label><input id="eName" value="${esc(m.name)}"><label for="ePhone">رقم الواتساب</label><input id="ePhone" inputmode="tel" value="${esc(m.phone||'')}">
- <div class="card" style="margin-top:14px"><div class="row between"><div><b>الشروط والأحكام</b><div class="mute">${m.agreed?`وقّع ${fmtD(parseIso(m.agreed))}${m.sig?' · توقيع إلكتروني':''}`:'ما وقّع للحين'}</div></div>${m.sig?`<img src="${m.sig}" alt="توقيع ${esc(m.name)}" style="height:40px;max-width:110px;object-fit:contain">`:''}</div>
+ <div class="card" style="margin-top:14px"><div class="row between"><div><b>الشروط والأحكام</b><div class="mute">${m.agreed?`وقّع ${fmtD(parseIso(m.agreed))}${m.sig?' · توقيع إلكتروني':''} <span id="sealState"></span>`:'ما وقّع للحين'}</div></div>${m.sig?`<img src="${m.sig}" alt="توقيع ${esc(m.name)}" style="height:40px;max-width:110px;object-fit:contain">`:''}</div>
  <div class="actions" style="justify-content:flex-start;margin-top:10px">${m.agreed?`<button class="btn sm" data-act="pdf" data-kind="terms" data-id="${id}">ملف الشروط PDF</button><button class="btn sec sm" data-act="signterms" data-id="${id}">إعادة التوقيع</button><button class="btn icon sm" data-act="unagree" data-id="${id}">إلغاء التوقيع</button>`:`<button class="btn sm" data-act="signterms" data-id="${id}">توقيع العضو ✍</button>${m.phone?shareButton(termsText(m),'إرسال الشروط نص','wa sm',m.name):''}`}</div></div>
  <div class="card" style="margin-top:10px"><h2>الشروط المرسلة للعضو</h2><div class="mute">الإصدار الحالي ${termsVersion()} · ${agreedCurrent(m)?'معتمد':m.agreed?'توقيع سابق - يتطلب اعتماد الإصدار الجديد':'بانتظار التوقيع'}</div>${m.termsRequest?`<div class="mute">النسخة المجهزة: ${m.termsRequest.version} · ${m.termsRequest.sentAt?'سُجّل الإرسال '+esc(sentLabel(m.termsRequest.sentAt)):'لم يُسجل الإرسال'}</div>`:''}
  <div class="actions"><button class="btn" data-act="remoteprepare" data-id="${id}">إرسال النص + رابط التوقيع</button>${m.remoteInvite?`<span class="mute">حالة الرابط: ${esc(({prepared:'قيد التجهيز',published:'بانتظار التوقيع',received:'توقيع وصل للمراجعة',accepted:'معتمد',expired:'منتهي',revoked:'ملغى',invalid:'رد غير مطابق'})[m.remoteInvite.status]||'غير معروف')}</span>${['prepared','published'].includes(m.remoteInvite.status)?`<button class="btn sec sm" data-act="remotepull" data-id="${id}">جلب التوقيع</button><button class="btn icon sm" data-act="remoterevoke" data-id="${id}">إلغاء الرابط</button>`:''}${m.remoteInvite.status==='received'?`<button class="btn sec sm" data-act="remotereview" data-id="${id}">مراجعة التوقيع المستلم</button>`:''}${m.remoteInvite.serverDeletedAt?'<span class="mute">أزيلت نسخة الخادم · السجل محفوظ محلياً</span>':['accepted','expired','revoked'].includes(m.remoteInvite.status)?`<button class="btn icon sm" data-act="remotepurge" data-id="${id}">حذف نسخة الخادم</button>`:''}`:''}</div><div class="actions"><button class="btn icon sm" data-act="termsrequest" data-id="${id}">تجهيز النص يدوياً</button>${m.termsRequest?`<button class="btn sec sm" data-act="termstext" data-id="${id}">فتح النص</button><button class="btn icon sm" data-act="termsmarksent" data-id="${id}">تسجيل وقت الإرسال</button><button class="btn sec sm" data-act="termsreturn" data-id="${id}">استلام الملف الموقّع</button>`:''}${m.termsSignedProof?`<button class="btn icon sm" data-act="termsdownload" data-id="${id}">تنزيل الملف الموقّع</button>`:''}</div>${m.termsReceivedAt?`<div class="mute">تاريخ الاستلام: ${esc(sentLabel(m.termsReceivedAt))}</div>`:''}</div>
@@ -1164,8 +1225,8 @@ async function dispatch(t){
   case 'dlpdf':dlPdf();return;
   case 'padclear':{const c=$('#pad');if(c){c.getContext('2d').clearRect(0,0,c.width,c.height);c.dirty=false}return}
   case 'signterms':{const m=mem(id);if($('#eName')){m.name=$('#eName').value.trim()||m.name;m.phone=$('#ePhone').value.trim();if(vaultEnabled)await save();else save()}showSignTerms(id);return}
-  case 'savesig':{const sg=padData();if(!sg)return;const m=mem(id);keepAgreement(m);m.sig=sg;m.agreed=iso(new Date());m.agreementVersion=termsVersion();m.agreementSnapshot=termsSnapshot(m);delete m.termsSignedProof;delete m.termsReceivedAt;if(vaultEnabled)await save();else save();render();makeDoc('terms',id);return}
-  case 'unagree':{const m=mem(id);keepAgreement(m);m.agreed='';m.sig='';delete m.termsSignedProof;delete m.termsReceivedAt;delete m.agreementSnapshot;delete m.agreementVersion;if(vaultEnabled)await save();else save();render();showEdit(id);return}
+  case 'savesig':{const sg=padData();if(!sg)return;const m=mem(id);keepAgreement(m);m.sig=sg;m.agreed=iso(new Date());m.agreementVersion=termsVersion();m.agreementSnapshot=termsSnapshot(m);delete m.termsSignedProof;delete m.termsReceivedAt;await sealAgreement(m);if(vaultEnabled)await save();else save();render();makeDoc('terms',id);return}
+  case 'unagree':{const m=mem(id);keepAgreement(m);m.agreed='';m.sig='';delete m.agreementSeal;delete m.termsSignedProof;delete m.termsReceivedAt;delete m.agreementSnapshot;delete m.agreementVersion;if(vaultEnabled)await save();else save();render();showEdit(id);return}
   case 'mgrsig':showMgrSig();return;
   case 'savemgr':{const sg=padData();if(!sg)return;S.mgrSig=sg;close();break}
   case 'rcpt':showReceipt(id,i);return;
@@ -1177,7 +1238,9 @@ async function dispatch(t){
    case 'signkeygenerate':generateSigningKey();return;
    case 'signkeycopy':await copySigningKey();return;
    case 'signconnect':signingConnect();return;
-   case 'signdisconnect':signingSession=null;stopRemotePolling();close();render();toast('انقطع الاتصال');return;
+   case 'signunlink':await deviceUnlink();return;
+   case 'signdevices':await showDevices();return;
+   case 'devrevoke':await deviceRevoke(t.dataset.dev);return;
    case 'remoteprepare':remotePrepare(id);return;
    case 'remotepull':remotePull(id);return;
    case 'remotereview':showRemoteReview(id);return;
@@ -1193,7 +1256,7 @@ async function dispatch(t){
    case 'copyinvitecode':{const q=mem(id)?.remoteInvite;if(!q?.challenge)return;if(!confirm('انسخ الرمز فقط لقناة موثوقة منفصلة. لا تلصقه مع الرابط ولا ترسله لشخص غير العضو.'))return;if(!navigator.clipboard?.writeText){toast('استخدم متصفحاً يدعم النسخ الآمن');return}await navigator.clipboard.writeText(q.key);toast('تم نسخ رمز التوقيع المنفصل');return}
    case 'copyremote':{const f=$('#remoteText');if(!f)return;if(navigator.clipboard?.writeText)navigator.clipboard.writeText(f.value).then(()=>toast('تم النسخ')).catch(()=>{f.select();toast('حدد النص وانسخه')});else{f.select();toast('حدد النص وانسخه')}return}
    case 'remotemarksent':{const m=mem(id);if(!m?.remoteInvite||!confirm('هل أرسلت النص والرابط للعضو فعلاً؟'))return;m.remoteInvite.sentAt=new Date().toISOString();if(vaultEnabled)await save();else save();showRemoteShare(id);toast('تم تسجيل وقت الإرسال');return}
-   case 'remoteaccept':{const m=mem(id),q=m?.remoteInvite;if(!q||q.status!=='received'||!q.returned||!$('#remoteVerified')?.checked)throw Error('راجع هوية العضو والتوقيع أولاً');keepAgreement(m);m.sig=q.returned.signature;m.agreed=iso(new Date(q.returned.signedAt));m.agreementVersion=q.snapshot.version;m.agreementSnapshot=q.snapshot;m.termsReceivedAt=q.returned.signedAt;delete m.termsSignedProof;q.status='accepted';q.acceptedAt=new Date().toISOString();if(vaultEnabled)await save();else save();render();showEdit(id);toast('تم اعتماد التوقيع وحفظه');return}
+   case 'remoteaccept':{const m=mem(id),q=m?.remoteInvite;if(!q||q.status!=='received'||!q.returned||!$('#remoteVerified')?.checked)throw Error('راجع هوية العضو والتوقيع أولاً');keepAgreement(m);m.sig=q.returned.signature;m.agreed=iso(new Date(q.returned.signedAt));m.agreementVersion=q.snapshot.version;m.agreementSnapshot=q.snapshot;m.termsReceivedAt=q.returned.signedAt;delete m.termsSignedProof;await sealAgreement(m);q.status='accepted';q.acceptedAt=new Date().toISOString();if(vaultEnabled)await save();else save();render();showEdit(id);toast('تم اعتماد التوقيع وحفظه');return}
    case 'termssave':{const L=termsSections().slice(1).map((_,j)=>[$('#termsHead'+j).value.trim(),$('#termsBody'+j).value.split(/\n+/).map(x=>x.trim()).filter(Boolean)]);
     if(L.some(([h,l])=>!h||!l.length||h.length>120||l.some(v=>v.length>1500)))throw Error('يجب كتابة عنوان ونص لكل بند');
     if(JSON.stringify(L)===JSON.stringify(termsSections().slice(1))){close();return}
@@ -1209,7 +1272,7 @@ async function dispatch(t){
    case 'termsmarksent':{const m=mem(id);if(!m?.termsRequest)return;if(!confirm('هل أرسلت الملف للعضو فعلاً؟'))return;m.termsRequest.sentAt=new Date().toISOString();if(vaultEnabled)await save();else save();showEdit(id);return}
    case 'termsreturn':showTermsReturn(id);return;
    case 'termsaccept':{const m=mem(id),q=m?.termsRequest;if(!q||proofBusy||proofInvalid||!proofDraft||!validateProof(proofDraft)||!$('#termsVerified')?.checked)throw Error('اختر الملف الموقّع وراجع بياناته ثم أكد المراجعة.');
-    keepAgreement(m);m.sig='';m.agreed=iso(new Date());m.agreementVersion=q.version;m.agreementSnapshot=q.snapshot;m.termsSignedProof=proofDraft;m.termsReceivedAt=new Date().toISOString();if(vaultEnabled)await save();else save();render();showEdit(id);toast('تم حفظ النسخة الموقعة');return}
+    keepAgreement(m);m.sig='';m.agreed=iso(new Date());m.agreementVersion=q.version;m.agreementSnapshot=q.snapshot;m.termsSignedProof=proofDraft;m.termsReceivedAt=new Date().toISOString();await sealAgreement(m);if(vaultEnabled)await save();else save();render();showEdit(id);toast('تم حفظ النسخة الموقعة');return}
    case 'termsdownload':{const m=mem(id);if(m?.termsSignedProof)downloadProof({proof:m.termsSignedProof});return}
   case 'print':try{print()}catch(_){}return;
   case 'close':close();return;
@@ -1223,12 +1286,12 @@ async function dispatch(t){
   case 'edit':showEdit(id);return;
   case 'saveedit':{const m=mem(id);m.name=$('#eName').value.trim()||m.name;m.phone=$('#ePhone').value.trim();close();break}
   case 'quit':if(started())return;showQuit(id);return;
-  case 'quitsub':{if(lockedStructure()||started())return;if(['prepared','published','received'].includes(mem(id)?.remoteInvite?.status)){toast('ألغ أو راجع رابط التوقيع النشط أولاً');return}const n=$('#qName').value.trim();if(!n){$('#qName').focus();return}const m=mem(id);keepAgreement(m);m.name=n;m.phone=$('#qPhone').value.trim();m.agreed='';m.sig='';delete m.termsSignedProof;delete m.termsReceivedAt;delete m.agreementSnapshot;delete m.agreementVersion;delete m.termsRequest;if(m.remoteInvite)(m.remoteHistory=m.remoteHistory||[]).push(m.remoteInvite);delete m.remoteInvite;close();break}
+  case 'quitsub':{if(lockedStructure()||started())return;if(['prepared','published','received'].includes(mem(id)?.remoteInvite?.status)){toast('ألغ أو راجع رابط التوقيع النشط أولاً');return}const n=$('#qName').value.trim();if(!n){$('#qName').focus();return}const m=mem(id);keepAgreement(m);m.name=n;m.phone=$('#qPhone').value.trim();m.agreed='';m.sig='';delete m.agreementSeal;delete m.termsSignedProof;delete m.termsReceivedAt;delete m.agreementSnapshot;delete m.agreementVersion;delete m.termsRequest;if(m.remoteInvite)(m.remoteHistory=m.remoteHistory||[]).push(m.remoteInvite);delete m.remoteInvite;close();break}
   case 'quitno':confirmSheet(`بينشال ${esc(mem(id).name)} وتنقص أسهم الجمعية، وتقصر مدتها. دفعاته السابقة تبقى في النسخة الاحتياطية بس.`,'del',id);return;
   case 'del':if(lockedStructure()||started())return;if(['prepared','published','received'].includes(mem(id)?.remoteInvite?.status)){toast('ألغ أو راجع رابط التوقيع النشط أولاً');return}(S.memberArchive=S.memberArchive||[]).push({member:JSON.parse(JSON.stringify(mem(id))),at:new Date().toISOString()});S.members=S.members.filter(m=>m.id!==id);for(const k in S.payments)delete S.payments[k][id];syncMonths();close();break;
   case 'saveset':{const amount=+$('#sAmt').value,day=+$('#sDay').value,payDay=+$('#sPay').value,start=$('#sStart').value;
     if(!hasFinancial()&&!scheduleApproved()){if(!finiteMoney(amount)||amount<1||cents(amount)%2!==0||!Number.isInteger(day)||day<1||day>27||!Number.isInteger(payDay)||payDay<=day||payDay>28||!validMonth(start))throw Error('تحقق من قيمة السهم والمواعيد؛ يجب أن يقبل المبلغ القسمة على نصف سهم بالفلس.');Object.assign(S,{amount,day,payDay,start})}
-    S.name=$('#sName').value.trim()||'جمعيتي';S.manager=$('#sMgr').value.trim();S.target=Math.max(0,Math.round(+$('#sTarget').value||0));if(vaultEnabled)await save();else save();render();toast('تم الحفظ ✓');return}
+    S.name=$('#sName').value.trim()||'جمعيتي';S.manager=$('#sMgr').value.trim();if(vaultEnabled)await save();else save();render();toast('تم الحفظ ✓');return}
   case 'importpick':$('#imp').click();return;
   case 'verifybackup':$('#verifyBackupFile')?.click();return;
   case 'remotepurge':await remotePurge(id);return;
@@ -1269,7 +1332,7 @@ function touchVault(){if(!vaultEnabled||!vaultKey)return;clearTimeout(vaultTimer
 async function unlockVault(password){
  if(!deploymentMatch()||vaultBusy)return;vaultBusy=true;try{const prior=localStorage.getItem(KEY),epoch=vaultEpoch,env=vaultMeta(JSON.parse(prior)),key=await deriveVault(password,env.salt),data=await openVault(env,key);
   if(epoch!==vaultEpoch||document.hidden||localStorage.getItem(KEY)!==prior)throw Error('تغيرت الخزنة');
-  baseRaw=prior;S=data;vaultSalt=env.salt;vaultKey=key;storageBlocked=false;storageError='';document.body.classList.remove('locked','cover');$('#lockBox').innerHTML='';touchVault();render()
+  baseRaw=prior;S=data;vaultSalt=env.salt;vaultKey=key;storageBlocked=false;storageError='';document.body.classList.remove('locked','cover');$('#lockBox').innerHTML='';touchVault();render();autoConnectDevice().then(()=>{if(deviceNotice){toast(deviceNotice);deviceNotice=''}})
  }catch(_){toast('عبارة المرور غير صحيحة أو الملف تالف؛ لم تتغير البيانات')}finally{vaultBusy=false}
 }
 let pendingVaultImport=null;

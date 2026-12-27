@@ -8,16 +8,21 @@ import worker from '../signing/worker.mjs';
 import {pageHtml,pageJS} from '../signing/page.mjs';
 const app='https://app.synthetic.example',host='https://signature.synthetic.example';
 const token=()=>randomBytes(32).toString('base64url'),id=()=>randomBytes(16).toString('base64url'),hash=s=>createHash('sha256').update(s).digest('hex'),te=new TextEncoder();
-const schema=readFileSync(new URL('../signing/migrations/0001_signatures.sql',import.meta.url),'utf8');
+const schema=readFileSync(new URL('../signing/migrations/0001_signatures.sql',import.meta.url),'utf8')+readFileSync(new URL('../signing/migrations/0002_devices.sql',import.meta.url),'utf8');
+const ADMIN=new Set(['owner/admin/check','owner/device/enroll','owner/device/list','owner/device/revoke']);
 function setup(){
  const db=new DatabaseSync(':memory:');db.exec(schema);
- const env={APP_ORIGIN:app,SIGNING_ORIGIN:host,OWNER_KEY:token(),RATE_SECRET:token(),RATE_LIMITER:{limit:async()=>({success:true})},DB:{prepare(sql){return {bind(...args){const s=db.prepare(sql);return {first:async()=>s.get(...args)||null,run:async()=>({meta:{changes:Number(s.run(...args).changes)}})}}}}}};
- async function post(path,body,{origin=path.startsWith('owner/')?app:host,key=env.OWNER_KEY}={}){
-  const headers={'Origin':origin,'Content-Type':'application/json','CF-Connecting-IP':'192.0.2.1'};if(key)headers.Authorization='Bearer '+key;
+ // A linked synthetic owner device, created the way the app does it (hash only on the server).
+ const device={id:id(),token:token()};db.prepare('INSERT INTO jamiya_devices (id,token_hash,label,created_at) VALUES (?,?,?,?)').run(device.id,hash(device.token),'synthetic phone',Date.now());
+ const env={APP_ORIGIN:app,SIGNING_ORIGIN:host,OWNER_KEY:token(),RATE_SECRET:token(),RATE_LIMITER:{limit:async()=>({success:true})},DB:{prepare(sql){return {bind(...args){const s=db.prepare(sql);return {first:async()=>s.get(...args)||null,all:async()=>({results:s.all(...args)}),run:async()=>({meta:{changes:Number(s.run(...args).changes)}})}}}}}};
+ async function post(path,body,{origin=path.startsWith('owner/')?app:host,key,auth}={}){
+  const headers={'Origin':origin,'Content-Type':'application/json','CF-Connecting-IP':'192.0.2.1'};
+  if(auth===undefined)auth=key!==undefined?'Bearer '+key:ADMIN.has(path)?'Bearer '+env.OWNER_KEY:path.startsWith('owner/')?'Device '+device.id+'.'+device.token:null;
+  if(auth)headers.Authorization=auth;
   const res=await worker.fetch(new Request(host+'/api/'+path,{method:'POST',headers,body:JSON.stringify(body)}),env);
   return {status:res.status,body:await res.json(),headers:res.headers}
  }
- return {db,env,post,close:()=>db.close()}
+ return {db,env,post,device,close:()=>db.close()}
 }
 async function seal(key,part,ident,value){const iv=randomBytes(12),k=await webcrypto.subtle.importKey('raw',Buffer.from(key,'base64url'),'AES-GCM',false,['encrypt','decrypt']);const c=await webcrypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:te.encode('jamiya:'+part+':'+ident)},k,te.encode(JSON.stringify(value)));return iv.toString('base64url')+'.'+Buffer.from(c).toString('base64url')}
 async function open(key,part,ident,v){const [iv,c]=v.split('.').map(s=>Buffer.from(s,'base64url')),k=await webcrypto.subtle.importKey('raw',Buffer.from(key,'base64url'),'AES-GCM',false,['decrypt']);return JSON.parse(new TextDecoder().decode(await webcrypto.subtle.decrypt({name:'AES-GCM',iv,additionalData:te.encode('jamiya:'+part+':'+ident)},k,c)))}
@@ -78,3 +83,42 @@ test('pinned origin and missing limiter fail closed; rate keys are pseudonymous 
  assert.equal((await worker.fetch(new Request('https://wrong.synthetic.example/sign'),t.env)).status,403);t.env.APP_ORIGIN=host;assert.equal((await t.post('owner/check',{})).status,503);
  }finally{t.close()}});
 test('closed server record cleanup is explicit, idempotent, never removes an active invite',async()=>{const t=setup();try{const q=await invite(t);assert.equal((await t.post('owner/delete',{id:q.id,confirm:true})).status,409);assert.equal((await t.post('owner/revoke',{id:q.id})).status,200);assert.equal((await t.post('owner/delete',{id:q.id,confirm:true})).status,200);assert.equal((await t.post('owner/delete',{id:q.id,confirm:true})).status,200);assert.equal(t.db.prepare('SELECT count(*) n FROM jamiya_signatures').get().n,0)}finally{t.close()}});
+
+test('device linking: admin key enrolls a device token; the admin key alone cannot read or create invitations',async()=>{const t=setup();try{
+ const d={device:id(),token:token()};
+ assert.equal((await t.post('owner/device/enroll',{device:d.device,tokenHash:hash(d.token),label:'iPhone'},{key:token()})).status,401);
+ const r=await t.post('owner/device/enroll',{device:d.device,tokenHash:hash(d.token),label:'iPhone'});assert.equal(r.status,200);assert.equal(r.body.device,d.device);
+ const row=t.db.prepare('SELECT * FROM jamiya_devices WHERE id=?').get(d.device);assert.equal(row.token_hash,hash(d.token));assert.ok(!JSON.stringify(row).includes(d.token));
+ assert.equal((await t.post('owner/check',{},{auth:'Device '+d.device+'.'+d.token})).status,200);
+ // the permanent admin key is not accepted for day-to-day calls
+ assert.equal((await t.post('owner/check',{},{key:t.env.OWNER_KEY})).status,401);
+ assert.equal((await t.post('owner/create',{id:id(),tokenHash:hash('x'),cipher:'A'.repeat(16)+'.'+'B'.repeat(30)},{key:t.env.OWNER_KEY})).status,401);
+ // same id cannot be re-enrolled with another token
+ assert.equal((await t.post('owner/device/enroll',{device:d.device,tokenHash:hash(token()),label:'iPhone'})).status,409);
+ // bad label / bad hash refused
+ assert.equal((await t.post('owner/device/enroll',{device:id(),tokenHash:hash(token()),label:'<script>'})).status,400);
+ assert.equal((await t.post('owner/device/enroll',{device:id(),tokenHash:'zz',label:'iPad'})).status,400);
+}finally{t.close()}});
+
+test('device unlink and admin revoke stop that device only; wrong token and revoked device are denied',async()=>{const t=setup();try{
+ const a={device:id(),token:token()},b={device:id(),token:token()};
+ for(const d of [a,b])assert.equal((await t.post('owner/device/enroll',{device:d.device,tokenHash:hash(d.token),label:'phone'})).status,200);
+ const as=x=>({auth:'Device '+x.device+'.'+x.token});
+ assert.equal((await t.post('owner/check',{},{auth:'Device '+a.device+'.'+token()})).status,401);
+ assert.equal((await t.post('owner/device/unlink',{},as(a))).status,200);
+ assert.equal((await t.post('owner/check',{},as(a))).status,401);
+ assert.equal((await t.post('owner/status',{id:id()},as(a))).status,401);
+ assert.equal((await t.post('owner/check',{},as(b))).status,200);
+ const list=await t.post('owner/device/list',{});assert.equal(list.status,200);assert.ok(list.body.devices.find(x=>x.device===a.device).revokedAt);assert.ok(!JSON.stringify(list.body).includes(b.token));
+ assert.equal((await t.post('owner/device/revoke',{device:b.device})).status,200);
+ assert.equal((await t.post('owner/check',{},as(b))).status,401);
+ // a device cannot use admin endpoints
+ assert.equal((await t.post('owner/device/list',{},{auth:'Device '+t.device.id+'.'+t.device.token})).status,401);
+ // invitations created before a revoke stay intact on the server
+ const q=await invite(t);assert.equal((await t.post('owner/device/revoke',{device:t.device.id})).status,200);assert.ok(t.db.prepare('SELECT id FROM jamiya_signatures WHERE id=?').get(q.id));
+}finally{t.close()}});
+
+test('device count is capped so a leaked admin key cannot enroll without limit',async()=>{const t=setup();try{
+ for(let k=0;k<4;k++)assert.equal((await t.post('owner/device/enroll',{device:id(),tokenHash:hash(token()),label:'d'+k})).status,200);
+ assert.equal((await t.post('owner/device/enroll',{device:id(),tokenHash:hash(token()),label:'extra'})).status,409);
+}finally{t.close()}});

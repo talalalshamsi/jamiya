@@ -122,3 +122,34 @@ test('device count is capped so a leaked admin key cannot enroll without limit',
  for(let k=0;k<4;k++)assert.equal((await t.post('owner/device/enroll',{device:id(),tokenHash:hash(token()),label:'d'+k})).status,200);
  assert.equal((await t.post('owner/device/enroll',{device:id(),tokenHash:hash(token()),label:'extra'})).status,409);
 }finally{t.close()}});
+
+test('F04 device limit is enforced inside the insert statement',async()=>{const t=setup();try{
+ for(let k=0;k<4;k++)t.db.prepare('INSERT INTO jamiya_devices (id,token_hash,label,created_at) VALUES (?,?,?,?)').run(id(),hash(token()),'x',Date.now());
+ const results=await Promise.all(Array.from({length:6},()=>t.post('owner/device/enroll',{device:id(),tokenHash:hash(token()),label:'race'})));
+ assert.equal(t.db.prepare('SELECT COUNT(*) n FROM jamiya_devices WHERE revoked_at IS NULL').get().n,5);
+ assert.ok(results.some(r=>r.status===409&&r.body.code==='device_limit'));
+}finally{t.close()}});
+
+test('F05 a revoke that lands after authentication still stops the operation',async()=>{const t=setup();try{
+ const prep=t.env.DB.prepare.bind(t.env.DB);let armed=true;
+ t.env.DB={prepare(sql){if(armed&&/^(INSERT INTO jamiya_signatures|SELECT signed_at,response_cipher|UPDATE jamiya_signatures SET revoked_at|DELETE FROM jamiya_signatures)/.test(sql)){t.db.prepare('UPDATE jamiya_devices SET revoked_at=? WHERE id=?').run(Date.now(),t.device.id)}return prep(sql)}};
+ const c=await t.post('owner/create',{id:id(),tokenHash:hash(token()),cipher:'A'.repeat(16)+'.'+'B'.repeat(30)});
+ assert.equal(c.status,401);assert.equal(c.body.code,'device_revoked');assert.equal(t.db.prepare('SELECT COUNT(*) n FROM jamiya_signatures').get().n,0);
+ t.db.prepare('UPDATE jamiya_devices SET revoked_at=NULL WHERE id=?').run(t.device.id);armed=false;const q=await invite(t);armed=true;
+ for(const [p,b] of [['owner/status',{id:q.id}],['owner/revoke',{id:q.id}],['owner/delete',{id:q.id,confirm:true}]]){
+  t.db.prepare('UPDATE jamiya_devices SET revoked_at=NULL WHERE id=?').run(t.device.id);
+  const r=await t.post(p,b);assert.equal(r.status,401,p);assert.equal(r.body.code,'device_revoked',p);
+ }
+ assert.equal(t.db.prepare('SELECT revoked_at FROM jamiya_signatures WHERE id=?').get(q.id).revoked_at,null);
+}finally{t.close()}});
+
+test('F02 only a revoked device gets the device_revoked code; wrong origin and bad format do not',async()=>{const t=setup();try{
+ const wrong=await t.post('owner/device/unlink',{},{origin:'https://attacker.example'});assert.equal(wrong.status,403);assert.equal(wrong.body.code,undefined);
+ const bad=await t.post('owner/check',{},{auth:'Device nope'});assert.equal(bad.status,401);assert.equal(bad.body.code,'unauthorized');
+ assert.equal((await t.post('owner/device/unlink',{})).body.status,'revoked');const gone=await t.post('owner/check',{});assert.equal(gone.status,401);assert.equal(gone.body.code,'device_revoked');
+}finally{t.close()}});
+
+test('F06 active devices are listed first even after many revoked rows',async()=>{const t=setup();try{
+ const old=Date.now()-1e9;for(let k=0;k<60;k++)t.db.prepare('INSERT INTO jamiya_devices (id,token_hash,label,created_at,revoked_at) VALUES (?,?,?,?,?)').run(id(),hash(token()),'old'+k,old+k,old+k+1);
+ const r=await t.post('owner/device/list',{});assert.equal(r.status,200);assert.equal(r.body.devices[0].device,t.device.id);assert.equal(r.body.devices[0].revokedAt,null);assert.equal(r.body.active,1);assert.equal(r.body.total,61);
+}finally{t.close()}});

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>جمعيتي</title>
 <meta name="claude:search" content="تطبيق جوال لإدارة جمعية مالية خاصة بنظام الأسهم. مسؤول الجمعية يضيف الأعضاء وعدد أسهم كل عضو، ويرتب جدول الاستلام، ويسجل الدفعات الشهرية ويصدر إيصالات، وفيه الشروط والأحكام وتوقيع الأعضاء وأنصاف الأسهم. فيه قائمة المتأخرين وتذكير على واتساب. واجهة عربية خضراء بتبويبات سفلية، تشبه تطبيقات الدفعات والمحافظ.">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-P2OtixJpZmg4YULHAL//N3ftZcToRnxy59Isel9ledU=' 'sha256-w8agid9Uc59BLuJGFIJw66T3DTkl4LUHaHkgQkzgfV8='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https:; worker-src 'self'; manifest-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-P2OtixJpZmg4YULHAL//N3ftZcToRnxy59Isel9ledU=' 'sha256-anuBJUfaimPBUzkzGEoX5ludTGElthGNGm1l5alqrtc='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https:; worker-src 'self'; manifest-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#0b3d33">
 <link rel="manifest" href="manifest.json">
@@ -575,8 +575,10 @@ async function signingPost(path,body,session=signingSession){
  if(!session||path!=='check'&&session!==signingSession)throw Error('اربط خدمة التوقيع الآمن من الإعدادات أولاً');if(DEPLOYMENT&&(!vaultKey||!deploymentMatch()||session.origin!==DEPLOYMENT.signingOrigin))throw Error('خدمة التوقيع غير معتمدة لهذه النسخة');
  const r=await fetch(session.origin+'/api/owner/'+path,{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Device '+session.device+'.'+session.token},body:JSON.stringify(body),credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer',...(typeof AbortSignal!=='undefined'&&AbortSignal.timeout?{signal:AbortSignal.timeout(15000)}:{})});
  let o;try{o=await r.json()}catch(_){throw Error('استجابة خادم التوقيع غير صالحة')}
- if(!r.ok)throw Error(o.message||'تعذر الاتصال بخادم التوقيع');return o
+ if(!r.ok)throw Object.assign(Error(o.message||'تعذر الاتصال بخادم التوقيع'),{status:r.status,code:o.code});return o
 }
+// Only an explicit 401 'device_revoked' from the service proves that this device's link is gone.
+const deviceRevoked=e=>e?.status===401&&e?.code==='device_revoked';
 function signingSettings(){
  const canSetup=!!DEPLOYMENT&&deploymentMatch()&&vaultEnabled&&!!vaultKey,linked=!!signingSession;
  const status=linked?`<div class="card"><b>هذا الجهاز مرتبط</b><div class="mute">${esc(signingSession.label)} · منذ ${esc(sentLabel(new Date(signingSession.linkedAt).toISOString()))}. يتصل تلقائياً بعد فتح الخزنة.</div><div class="actions"><button class="btn red sm" data-act="signunlink">إلغاء ربط هذا الجهاز</button></div></div>`:'';
@@ -607,8 +609,9 @@ async function openDevice(){
 async function adminPost(origin,key,path,body){
  if(!/^[A-Za-z0-9_-]{43}$/.test(key))throw Error('مفتاح الخدمة يجب أن يتكون من 43 حرفاً');
  const r=await fetch(origin+'/api/owner/'+path,{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+key},body:JSON.stringify(body),credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer',...(typeof AbortSignal!=='undefined'&&AbortSignal.timeout?{signal:AbortSignal.timeout(15000)}:{})});
- let o;try{o=await r.json()}catch(_){throw Error('استجابة خادم التوقيع غير صالحة')}if(!r.ok)throw Error(o.message||'تعذر الاتصال بخادم التوقيع');return o
+ let o;try{o=await r.json()}catch(_){throw Error('استجابة خادم التوقيع غير صالحة')}if(!r.ok)throw Object.assign(Error(o.message||'تعذر الاتصال بخادم التوقيع'),{status:r.status,code:o.code});return o
 }
+const vaultOpenAt=epoch=>epoch===vaultEpoch&&!!vaultKey&&!document.body.classList.contains('locked');
 async function signingConnect(){
  try{if(!vaultEnabled||!vaultKey)throw Error('فعّل الخزنة المشفرة أولاً');if(!DEPLOYMENT||!deploymentMatch())throw Error('خدمة التوقيع تحتاج نسخة اختبار معزولة ومعتمدة');if(signingSession)throw Error('هذا الجهاز مرتبط مسبقاً');
   const input=$('#signKey'),key=input.value.trim(),epoch=vaultEpoch,salt=vaultSalt;input.value='';const origin=signingOrigin($('#signOrigin').value.trim()),label=($('#signLabel')?.value||'').trim()||'جهاز مسؤول الجمعية';
@@ -619,6 +622,7 @@ async function signingConnect(){
   if(epoch!==vaultEpoch||salt!==vaultSalt||!vaultKey||document.body.classList.contains('locked')){await adminPost(origin,key,'device/revoke',{device:rec.device}).catch(()=>{});throw Error('أُغلقت الخزنة أثناء الربط؛ لم يُحفظ الربط. أعد المحاولة')}
   try{localStorage.setItem(DKEY,sealed)}catch(e){await adminPost(origin,key,'device/revoke',{device:rec.device}).catch(()=>{});throw Error('تعذر حفظ الربط على الجهاز؛ أُلغي من الخادم')}
   const session={origin,device:rec.device,token:rec.token,label,linkedAt:rec.linkedAt};await signingPost('check',{},session);
+  if(!vaultOpenAt(epoch)||salt!==vaultSalt)throw Error('أُغلقت الخزنة؛ الربط محفوظ مشفراً ويتصل بعد فتحها');
   signingSession=session;startRemotePolling();close();render();toast('تم ربط الجهاز. يتصل تلقائياً كل ما تفتح الخزنة')
  }catch(e){toast(e.message||'تعذر الربط')}
 }
@@ -626,19 +630,21 @@ let deviceNotice='';
 async function autoConnectDevice(){
  if(!vaultKey||signingSession)return;const epoch=vaultEpoch;let rec;
  try{rec=await openDevice()}catch(_){deviceNotice='تعذر قراءة ربط هذا الجهاز؛ اربطه من جديد من الإعدادات';return}
- if(!rec||epoch!==vaultEpoch)return;
+ if(!rec||!vaultOpenAt(epoch)||signingSession)return;
  if(DEPLOYMENT&&rec.origin!==DEPLOYMENT.signingOrigin){deviceNotice='ربط الجهاز لخدمة غير معتمدة لهذه النسخة';return}
  const session={origin:rec.origin,device:rec.device,token:rec.token,label:rec.label,linkedAt:rec.linkedAt};
  signingSession=session;startRemotePolling();
  try{await signingPost('check',{},session)}catch(e){
-  if(/غير مرتبط|غير مصرح/.test(e.message||'')&&session===signingSession){signingSession=null;stopRemotePolling();try{localStorage.removeItem(DKEY)}catch(_){}toast('أُلغي ربط هذا الجهاز من الخادم؛ اربطه من جديد إذا تحتاج');render()}
+  if(deviceRevoked(e)&&session===signingSession&&vaultOpenAt(epoch)){signingSession=null;stopRemotePolling();try{localStorage.removeItem(DKEY)}catch(_){}toast('أُلغي ربط هذا الجهاز من الخادم؛ اربطه من جديد إذا تحتاج');render()}
   // offline or server down: keep the session, checks retry quietly
  }
 }
 async function deviceUnlink(){
  const session=signingSession;if(!session)return;
  if(!confirm('إلغاء ربط هذا الجهاز؟ الخادم يبطل رمزه، وتحتاج مفتاح مسؤول الخدمة لربطه من جديد. التوقيعات المحفوظة لا تتأثر.'))return;
- try{await signingPost('device/unlink',{},session)}catch(e){if(!/غير مرتبط|غير مصرح/.test(e.message||'')){toast('تعذر الوصول للخادم؛ لم يُلغَ الربط. حاول لما يرجع الإنترنت');return}}
+ let r;try{r=await signingPost('device/unlink',{},session)}catch(e){if(!deviceRevoked(e)){toast(e.status?'الخادم رفض الطلب ('+(e.message||e.status)+')؛ لم يُلغَ الربط':'تعذر الوصول للخادم؛ لم يُلغَ الربط. حاول لما يرجع الإنترنت');return}r={status:'revoked'}}
+ if(r?.status!=='revoked'){toast('الخادم ما أكد الإلغاء؛ لم يُلغَ الربط');return}
+ if(session!==signingSession)return;
  try{localStorage.removeItem(DKEY)}catch(_){}signingSession=null;stopRemotePolling();close();render();toast('تم إلغاء ربط هذا الجهاز من الخادم')
 }
 async function showDevices(){
@@ -1150,12 +1156,13 @@ async function remotePurge(id){
  if(remoteBusy.has(id))return;remoteBusy.add(id);try{const result=await signingPost('delete',{id:q.id,confirm:true},session);if(result.status!=='deleted'||session!==signingSession)throw Error('لم يتم تأكيد الحذف في هذه الجلسة؛ أعد التحقق');await writing(async()=>{const current=mem(id)?.remoteInvite;if(current?.id!==q.id)throw Error('تغيرت الدعوة؛ النسخة المحلية لم تُحذف');current.serverDeletedAt=new Date().toISOString();if(vaultEnabled)await save();else save();render();showEdit(id);toast('أزيلت نسخة الخادم وبقي السجل المحلي')})}finally{remoteBusy.delete(id)}
 }
 
-function showEdit(id){showEditBase(id);const m=mem(id);sealState(m).then(v=>{const el=$('#sealState');if(!el||!v)return;el.textContent=v==='ok'?'· المستند سليم ✓':v==='bad'?'· تغيّر السجل بعد التوقيع ⚠':'· بدون ختم (توقيع قديم)';if(v==='bad')el.style.color='var(--red,#b3261e)'}).catch(()=>{})}
+let sealReq=0;
+function showEdit(id){showEditBase(id);const m=mem(id),req=++sealReq,seal=m?.agreementSeal||'';sealState(m).then(v=>{const el=$('#sealState'),cur=mem(id);if(req!==sealReq||!el||el.dataset.member!==id||!v||!cur||(cur.agreementSeal||'')!==seal)return;el.textContent=v==='ok'?'· المستند سليم ✓':v==='bad'?'· تغيّر السجل بعد التوقيع ⚠':'· بدون ختم (توقيع قديم)';if(v==='bad')el.style.color='var(--red,#b3261e)'}).catch(()=>{})}
 function showEditBase(id){
  const m=mem(id),got=started()||hasFinancial()||scheduleApproved();
  sheet(`<div class="row between"><h2 style="margin:0">${esc(m.name)}</h2><button class="btn icon" data-act="close" aria-label="إغلاق">✕</button></div>
  <label for="eName">الاسم</label><input id="eName" value="${esc(m.name)}"><label for="ePhone">رقم الواتساب</label><input id="ePhone" inputmode="tel" value="${esc(m.phone||'')}">
- <div class="card" style="margin-top:14px"><div class="row between"><div><b>الشروط والأحكام</b><div class="mute">${m.agreed?`وقّع ${fmtD(parseIso(m.agreed))}${m.sig?' · توقيع إلكتروني':''} <span id="sealState"></span>`:'ما وقّع للحين'}</div></div>${m.sig?`<img src="${m.sig}" alt="توقيع ${esc(m.name)}" style="height:40px;max-width:110px;object-fit:contain">`:''}</div>
+ <div class="card" style="margin-top:14px"><div class="row between"><div><b>الشروط والأحكام</b><div class="mute">${m.agreed?`وقّع ${fmtD(parseIso(m.agreed))}${m.sig?' · توقيع إلكتروني':''} <span id="sealState" data-member="${esc(m.id)}"></span>`:'ما وقّع للحين'}</div></div>${m.sig?`<img src="${m.sig}" alt="توقيع ${esc(m.name)}" style="height:40px;max-width:110px;object-fit:contain">`:''}</div>
  <div class="actions" style="justify-content:flex-start;margin-top:10px">${m.agreed?`<button class="btn sm" data-act="pdf" data-kind="terms" data-id="${id}">ملف الشروط PDF</button><button class="btn sec sm" data-act="signterms" data-id="${id}">إعادة التوقيع</button><button class="btn icon sm" data-act="unagree" data-id="${id}">إلغاء التوقيع</button>`:`<button class="btn sm" data-act="signterms" data-id="${id}">توقيع العضو ✍</button>${m.phone?shareButton(termsText(m),'إرسال الشروط نص','wa sm',m.name):''}`}</div></div>
  <div class="card" style="margin-top:10px"><h2>الشروط المرسلة للعضو</h2><div class="mute">الإصدار الحالي ${termsVersion()} · ${agreedCurrent(m)?'معتمد':m.agreed?'توقيع سابق - يتطلب اعتماد الإصدار الجديد':'بانتظار التوقيع'}</div>${m.termsRequest?`<div class="mute">النسخة المجهزة: ${m.termsRequest.version} · ${m.termsRequest.sentAt?'سُجّل الإرسال '+esc(sentLabel(m.termsRequest.sentAt)):'لم يُسجل الإرسال'}</div>`:''}
  <div class="actions"><button class="btn" data-act="remoteprepare" data-id="${id}">إرسال النص + رابط التوقيع</button>${m.remoteInvite?`<span class="mute">حالة الرابط: ${esc(({prepared:'قيد التجهيز',published:'بانتظار التوقيع',received:'توقيع وصل للمراجعة',accepted:'معتمد',expired:'منتهي',revoked:'ملغى',invalid:'رد غير مطابق'})[m.remoteInvite.status]||'غير معروف')}</span>${['prepared','published'].includes(m.remoteInvite.status)?`<button class="btn sec sm" data-act="remotepull" data-id="${id}">جلب التوقيع</button><button class="btn icon sm" data-act="remoterevoke" data-id="${id}">إلغاء الرابط</button>`:''}${m.remoteInvite.status==='received'?`<button class="btn sec sm" data-act="remotereview" data-id="${id}">مراجعة التوقيع المستلم</button>`:''}${m.remoteInvite.serverDeletedAt?'<span class="mute">أزيلت نسخة الخادم · السجل محفوظ محلياً</span>':['accepted','expired','revoked'].includes(m.remoteInvite.status)?`<button class="btn icon sm" data-act="remotepurge" data-id="${id}">حذف نسخة الخادم</button>`:''}`:''}</div><div class="actions"><button class="btn icon sm" data-act="termsrequest" data-id="${id}">تجهيز النص يدوياً</button>${m.termsRequest?`<button class="btn sec sm" data-act="termstext" data-id="${id}">فتح النص</button><button class="btn icon sm" data-act="termsmarksent" data-id="${id}">تسجيل وقت الإرسال</button><button class="btn sec sm" data-act="termsreturn" data-id="${id}">استلام الملف الموقّع</button>`:''}${m.termsSignedProof?`<button class="btn icon sm" data-act="termsdownload" data-id="${id}">تنزيل الملف الموقّع</button>`:''}</div>${m.termsReceivedAt?`<div class="mute">تاريخ الاستلام: ${esc(sentLabel(m.termsReceivedAt))}</div>`:''}</div>

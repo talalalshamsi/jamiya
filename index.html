@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>جمعيتي</title>
 <meta name="claude:search" content="تطبيق جوال لإدارة جمعية مالية خاصة بنظام الأسهم. مسؤول الجمعية يضيف الأعضاء وعدد أسهم كل عضو، ويرتب جدول الاستلام، ويسجل الدفعات الشهرية ويصدر إيصالات، وفيه الشروط والأحكام وتوقيع الأعضاء وأنصاف الأسهم. فيه قائمة المتأخرين وتذكير على واتساب. واجهة عربية خضراء بتبويبات سفلية، تشبه تطبيقات الدفعات والمحافظ.">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-P2OtixJpZmg4YULHAL//N3ftZcToRnxy59Isel9ledU=' 'sha256-anuBJUfaimPBUzkzGEoX5ludTGElthGNGm1l5alqrtc='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https:; worker-src 'self'; manifest-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-P2OtixJpZmg4YULHAL//N3ftZcToRnxy59Isel9ledU=' 'sha256-jk7vABVqNBit+xT0R0eT0ckFvDzr2Dujk/U59KQ/m/k='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https:; worker-src 'self'; manifest-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#0b3d33">
 <link rel="manifest" href="manifest.json">
@@ -612,15 +612,28 @@ async function adminPost(origin,key,path,body){
  let o;try{o=await r.json()}catch(_){throw Error('استجابة خادم التوقيع غير صالحة')}if(!r.ok)throw Object.assign(Error(o.message||'تعذر الاتصال بخادم التوقيع'),{status:r.status,code:o.code});return o
 }
 const vaultOpenAt=epoch=>epoch===vaultEpoch&&!!vaultKey&&!document.body.classList.contains('locked');
+// Revoke a device that this tab just enrolled. Only a confirmed answer counts; 404 means it was never created.
+async function revokeEnrolled(origin,key,device){try{const r=await adminPost(origin,key,'device/revoke',{device});return r?.status==='revoked'?'revoked':'unknown'}catch(e){return e?.status===404?'absent':'unknown'}}
+const storedVaultSalt=()=>{try{return JSON.parse(localStorage.getItem(KEY)||'null')?.salt||''}catch(_){return ''}};
 async function signingConnect(){
  try{if(!vaultEnabled||!vaultKey)throw Error('فعّل الخزنة المشفرة أولاً');if(!DEPLOYMENT||!deploymentMatch())throw Error('خدمة التوقيع تحتاج نسخة اختبار معزولة ومعتمدة');if(signingSession)throw Error('هذا الجهاز مرتبط مسبقاً');
   const input=$('#signKey'),key=input.value.trim(),epoch=vaultEpoch,salt=vaultSalt;input.value='';const origin=signingOrigin($('#signOrigin').value.trim()),label=($('#signLabel')?.value||'').trim()||'جهاز مسؤول الجمعية';
   if(!/^[\p{L}\p{N} ._-]{1,40}$/u.test(label))throw Error('اسم الجهاز: حروف وأرقام فقط، حتى 40 حرفاً');
+  if(!/^[A-Za-z0-9_-]{43}$/.test(key))throw Error('مفتاح الخدمة يجب أن يتكون من 43 حرفاً');
   const rec={origin,device:rand64(16),token:rand64(32),label,linkedAt:Date.now()};
-  await adminPost(origin,key,'device/enroll',{device:rec.device,tokenHash:await hexHash(rec.token),label});
-  const sealed=await sealDevice(rec);
-  if(epoch!==vaultEpoch||salt!==vaultSalt||!vaultKey||document.body.classList.contains('locked')){await adminPost(origin,key,'device/revoke',{device:rec.device}).catch(()=>{});throw Error('أُغلقت الخزنة أثناء الربط؛ لم يُحفظ الربط. أعد المحاولة')}
-  try{localStorage.setItem(DKEY,sealed)}catch(e){await adminPost(origin,key,'device/revoke',{device:rec.device}).catch(()=>{});throw Error('تعذر حفظ الربط على الجهاز؛ أُلغي من الخادم')}
+  // Seal the record before the server knows the device, so a lock during the request cannot leave a linked device with no saved token.
+  const sealed=await sealDevice(rec),tokenHash=await hexHash(rec.token);
+  if(!vaultOpenAt(epoch)||salt!==vaultSalt)throw Error('أُغلقت الخزنة قبل الربط؛ ما انربط شي. أعد المحاولة');
+  try{await adminPost(origin,key,'device/enroll',{device:rec.device,tokenHash,label})}catch(e){
+   if(e?.status)throw e; // the server answered: no device was created
+   const r=await revokeEnrolled(origin,key,rec.device);
+   throw Error(r==='unknown'?'انقطع الاتصال أثناء الربط وما قدرت أتأكد. افتح «إدارة الأجهزة» وألغِ «'+label+'» إذا ظهر':'انقطع الاتصال أثناء الربط؛ ما انربط شي. أعد المحاولة')
+  }
+  // Linked on the server. Save the sealed record if the same vault is still on this device, even if it was locked meanwhile.
+  let saved=false;
+  if(storedVaultSalt()===salt){try{localStorage.setItem(DKEY,sealed);saved=localStorage.getItem(DKEY)===sealed}catch(_){}}
+  if(!saved){const r=await revokeEnrolled(origin,key,rec.device);throw Error(r==='revoked'?'تعذر حفظ الربط على الجهاز؛ أُلغي من الخادم. أعد المحاولة':'تعذر حفظ الربط ولم يتأكد إلغاؤه من الخادم. افتح «إدارة الأجهزة» وألغِ «'+label+'»')}
+  if(!vaultOpenAt(epoch)||salt!==vaultSalt)throw Error('أُغلقت الخزنة؛ الربط محفوظ مشفراً ويتصل بعد فتحها');
   const session={origin,device:rec.device,token:rec.token,label,linkedAt:rec.linkedAt};await signingPost('check',{},session);
   if(!vaultOpenAt(epoch)||salt!==vaultSalt)throw Error('أُغلقت الخزنة؛ الربط محفوظ مشفراً ويتصل بعد فتحها');
   signingSession=session;startRemotePolling();close();render();toast('تم ربط الجهاز. يتصل تلقائياً كل ما تفتح الخزنة')

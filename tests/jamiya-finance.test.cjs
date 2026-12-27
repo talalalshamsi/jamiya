@@ -3,7 +3,7 @@ const {webcrypto,randomBytes}=require('node:crypto');
 const {test}=require('node:test'),a=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
 const html=fs.readFileSync(path.join(__dirname,'..','index.html'),'utf8');
 const js=[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].at(-1)[1];
-function make(shared=new Map()){
+function make(shared=new Map(),patch=x=>x){
  const events={},inputs={},alerts=[];
  const stub={addEventListener(){},classList:{contains:()=>false}};
  const w={Date,Math,Intl,JSON,Set,Map,TextEncoder,TextDecoder,URL,URLSearchParams,crypto:webcrypto,atob,btoa,Uint8Array,confirm:()=>true,setTimeout:()=>0,clearTimeout(){},
@@ -11,7 +11,7 @@ function make(shared=new Map()){
   navigator:{locks:{request:(n,o,f)=>Promise.resolve(f())}},
   localStorage:{getItem:k=>shared.get(k)??null,setItem:(k,v)=>shared.set(k,v),removeItem:k=>shared.delete(k)},
   FileReader:class{readAsText(f){this.result=f.content;this.onload()}readAsDataURL(f){this.result=f.content;this.onload()}}};
- vm.createContext(w);vm.runInContext(js.slice(0,js.lastIndexOf('\nif(!deploymentMatch()){render()}else if(vaultEnabled){showVaultUnlock()}else{')),w);
+ vm.createContext(w);{const src=patch(js);vm.runInContext(src.slice(0,src.lastIndexOf('\nif(!deploymentMatch()){render()}else if(vaultEnabled){showVaultUnlock()}else{')),w);}
  const run=s=>vm.runInContext(s,w);
  run("render=()=>{};close=()=>resetProof();toast=t=>globalThis.alerts.push(t);sheet=h=>{resetProof();globalThis.lastSheet=h};showReceipt=()=>{};showPaid=()=>{};showOutDone=()=>{};showEdit=()=>{};makeDoc=()=>{};padData=()=> 'data:image/png;base64,iVBORw0KGgo=';");
  w.alerts=alerts;
@@ -199,5 +199,42 @@ test('owner app creates text link, pulls signed response and locally archives ap
   for(let k=0;k<300&&!el.textContent;k++)await new Promise(r=>setTimeout(r,10));
   await new Promise(r=>setTimeout(r,50));
   a.match(el.textContent,/تغيّر السجل/);
+ });
+ test('F07 a vault lock during first device registration still saves the sealed link; F08 a failed save plus failed cleanup never claims a revoke; lost enroll reply is cleaned up',async()=>{
+  const {DatabaseSync}=require('node:sqlite'),{default:worker}=await import('../signing/worker.mjs');
+  const owner='https://owner.synthetic.example',origin='https://sign.synthetic.example';
+  const deployed=src=>src.replace('const DEPLOYMENT=null;','var location={origin:'+JSON.stringify(owner)+',hostname:"owner.synthetic.example",protocol:"https:"};const DEPLOYMENT={ownerOrigin:'+JSON.stringify(owner)+',signingOrigin:'+JSON.stringify(origin)+'};');
+  async function rig(){
+   const db=new DatabaseSync(':memory:');for(const f of ['0001_signatures.sql','0002_devices.sql'])db.exec(fs.readFileSync(path.join(__dirname,'..','signing/migrations',f),'utf8'));
+   const key=randomBytes(32).toString('base64url');
+   const env={APP_ORIGIN:owner,SIGNING_ORIGIN:origin,OWNER_KEY:key,RATE_SECRET:randomBytes(32).toString('base64url'),RATE_LIMITER:{limit:async()=>({success:true})},DB:{prepare(sql){return {bind(...args){const st=db.prepare(sql);return {first:async()=>st.get(...args)||null,all:async()=>({results:st.all(...args)}),run:async()=>({meta:{changes:Number(st.run(...args).changes)}})}}}}}};
+   const t=make(new Map(),deployed),pw='Synthetic-strong-passphrase42';
+   for(const k of ['#lockBox','#sheet','#view','#title','#sub','#toast'])t.inputs[k]={innerHTML:'',textContent:'',classList:{add(){},remove(){}}};
+   t.w.document.body={addEventListener(){},classList:{contains:()=>false,add(){},remove(){}}};t.w.setInterval=()=>1;t.w.clearInterval=()=>{};
+   const hooks={};t.w.fetch=async(url,opts)=>{const p=new URL(url).pathname;if(hooks.before)await hooks.before(p);const res=await worker.fetch(new Request(url,{...opts,headers:{...opts.headers,Origin:owner,'CF-Connecting-IP':'192.0.2.7'}}),env);if(hooks.after)await hooks.after(p);return res};
+   await t.run(`activateVault(${JSON.stringify(pw)},${JSON.stringify(pw)})`);
+   const fill=()=>Object.assign(t.inputs,{'#signKey':{value:key},'#signOrigin':{value:origin},'#signLabel':{value:'phone'}});
+   const toasts=()=>t.alerts.join(' | ');
+   return {db,key,t,pw,hooks,fill,toasts,rows:()=>db.prepare('SELECT * FROM jamiya_devices').all()};
+  }
+  // F07: lock lands while the enroll request is in flight
+  {const r=await rig();r.fill();r.hooks.after=async p=>{if(p==='/api/owner/device/enroll'){r.t.run('vaultLock()');r.hooks.after=null}};
+   await r.t.run('signingConnect()');const rows=r.rows();a.equal(rows.length,1);a.equal(rows[0].revoked_at,null);
+   a.ok(r.t.shared.get('jamiya-device-v1'),'sealed link must be saved');a.equal(r.t.run('signingSession'),null);a.match(r.toasts(),/محفوظ مشفراً/);
+   await r.t.run(`unlockVault(${JSON.stringify(r.pw)})`);for(let k=0;k<300&&!r.t.run('signingSession');k++)await new Promise(x=>setTimeout(x,10));
+   a.equal(r.t.run('signingSession?.device'),rows[0].id);r.db.close()}
+  // F08: local save fails and the cleanup revoke fails too
+  {const r=await rig();r.fill();const set=r.t.w.localStorage.setItem;r.t.w.localStorage.setItem=(k,v)=>{if(k==='jamiya-device-v1')throw Object.assign(Error('quota'),{name:'QuotaExceededError'});return set(k,v)};
+   r.hooks.before=async p=>{if(p==='/api/owner/device/revoke')throw new TypeError('offline')};
+   await r.t.run('signingConnect()');a.doesNotMatch(r.toasts(),/أُلغي من الخادم/);a.match(r.toasts(),/إدارة الأجهزة/);a.equal(r.rows()[0].revoked_at,null);a.equal(r.t.run('signingSession'),null);r.db.close()}
+  // save fails, cleanup confirmed
+  {const r=await rig();r.fill();const set=r.t.w.localStorage.setItem;r.t.w.localStorage.setItem=(k,v)=>{if(k==='jamiya-device-v1')throw Error('quota');return set(k,v)};
+   await r.t.run('signingConnect()');a.match(r.toasts(),/أُلغي من الخادم/);a.ok(r.rows()[0].revoked_at);r.db.close()}
+  // enroll reached the server but the reply was lost: cleaned up and said so
+  {const r=await rig();r.fill();r.hooks.after=async p=>{if(p==='/api/owner/device/enroll'){r.hooks.after=null;throw new TypeError('reply lost')}};
+   await r.t.run('signingConnect()');a.match(r.toasts(),/ما انربط شي/);a.ok(r.rows()[0].revoked_at);a.equal(r.t.shared.get('jamiya-device-v1'),undefined);r.db.close()}
+  // lock before the request: nothing reaches the server
+  {const r=await rig();r.fill();r.t.run('var __sd=sealDevice;sealDevice=async x=>{const s=await __sd(x);vaultLock();return s}');
+   await r.t.run('signingConnect()');a.match(r.toasts(),/قبل الربط/);a.equal(r.rows().length,0);a.equal(r.t.shared.get('jamiya-device-v1'),undefined);r.db.close()}
  });
  test('private sharing never puts member text, token, or phone in an HTTP link',()=>{a.doesNotMatch(html,/wa\.me|whatsapp:\/\/send|href="[^"\n]*\?text=/);a.match(html,/navigator\.share\(\{text:f\.value\}\)/);a.match(html,/name="referrer" content="no-referrer"/)});

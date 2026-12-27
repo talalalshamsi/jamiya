@@ -196,7 +196,8 @@ test('owner app creates text link, pulls signed response and locally archives ap
   const src=html.match(/let sealReq=0;\nfunction showEdit\(id\)\{[^\n]*\}/)[0];t.run(src.replace('let sealReq=0;\n',''));t.run('showEditBase=()=>{}');
   const el={dataset:{member:'a'},textContent:'',style:{}};t.inputs['#sealState']=el;
   t.run("showEdit('a')");el.dataset.member='b';t.run("showEdit('b')");
-  for(let k=0;k<50;k++)await new Promise(r=>setImmediate(r));
+  for(let k=0;k<300&&!el.textContent;k++)await new Promise(r=>setTimeout(r,10));
+  await new Promise(r=>setTimeout(r,50));
   a.match(el.textContent,/تغيّر السجل/);
  });
  test('private sharing never puts member text, token, or phone in an HTTP link',()=>{a.doesNotMatch(html,/wa\.me|whatsapp:\/\/send|href="[^"\n]*\?text=/);a.match(html,/navigator\.share\(\{text:f\.value\}\)/);a.match(html,/name="referrer" content="no-referrer"/)});

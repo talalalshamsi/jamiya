@@ -1,0 +1,20 @@
+name: Jamiya isolated staging smoke (read only)
+on:
+  push:
+    branches: [talal-pro/jamiya-hig]
+    paths:
+      - '.github/workflows/jamiya-staging-smoke.yml'
+      - 'tests/jamiya-staging-smoke.mjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - run: node tests/jamiya-staging-smoke.mjs

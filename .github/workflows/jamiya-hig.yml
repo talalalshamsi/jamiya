@@ -1,0 +1,38 @@
+name: Jamiya HIG & regression
+on:
+  push:
+    branches: [talal-pro/jamiya-hig]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: jamiya-hig-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  node:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - run: npm install --no-save --no-package-lock jsdom@27.4.0
+      - run: node signing/build-owner.mjs https://owner.synthetic.example https://sign.synthetic.example "$RUNNER_TEMP/jamiya-isolated-assets"
+      - run: node --test tests/jamiya-hig.test.cjs tests/jamiya-dom.cjs tests/jamiya-finance.test.cjs tests/jamiya-signing.test.mjs tests/jamiya-release.test.mjs
+  browser:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, webkit]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - run: npm install --no-save --no-package-lock playwright@1.62.1
+      - run: npx playwright install --with-deps ${{ matrix.engine }}
+      - run: node tests/jamiya-browser.cjs ${{ matrix.engine }}
+      - run: node tests/jamiya-sign-browser.mjs ${{ matrix.engine }}
+      - run: node tests/jamiya-release-browser.mjs ${{ matrix.engine }}

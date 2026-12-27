@@ -94,7 +94,8 @@ test('owner app creates text link, pulls signed response and locally archives ap
   const png='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+4n1sAAAAASUVORK5CYII=';
   const response=await t.run(`remoteCrypto('seal',S.members[0].remoteInvite,'signature',{id:${JSON.stringify(q.id)},digest:${JSON.stringify(q.digest)},version:1,name:'A',consent:true,signature:${JSON.stringify(png)}})`);
   const result=await worker.fetch(new Request(origin+'/api/member/sign',{method:'POST',headers:{'Origin':origin,'Content-Type':'application/json'},body:JSON.stringify({id:q.id,token:q.token,cipher:response})}),env);a.equal(result.status,200);
-  await t.run("remotePull('a')");q=t.state().members[0].remoteInvite;a.equal(q.status,'received');a.equal(t.state().members[0].agreed,undefined);t.inputs['#remoteVerified']={checked:true};t.click('remoteaccept',{id:'a'});a.equal(t.state().members[0].remoteInvite.status,'accepted');a.equal(t.state().members[0].sig,png);a.equal(t.run('agreedCurrent(S.members[0])'),true);a.ok(!JSON.stringify(t.state()).includes(key));
+  t.w.document.hidden=true;await t.run('pollRemote()');a.equal(t.state().members[0].remoteInvite.status,'published');
+  t.w.document.hidden=false;await t.run('pollRemote()');q=t.state().members[0].remoteInvite;a.equal(q.status,'received');a.equal(t.state().members[0].agreed,undefined);t.inputs['#remoteVerified']={checked:true};t.click('remoteaccept',{id:'a'});a.equal(t.state().members[0].remoteInvite.status,'accepted');a.equal(t.state().members[0].sig,png);a.equal(t.run('agreedCurrent(S.members[0])'),true);a.ok(!JSON.stringify(t.state()).includes(key));
   a.equal(make(t.shared).run("S.members[0].remoteInvite.status"),'accepted');
  }finally{db.close()}
 });

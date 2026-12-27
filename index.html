@@ -526,7 +526,7 @@ function showTermsReturn(id){
  sheet(`<h2>استلام الشروط الموقعة</h2><div class="mute">${esc(m.name)} · الإصدار ${q.version} · ${q.sentAt?'تم تسجيل الإرسال '+esc(sentLabel(q.sentAt)):'لم يسجل الإرسال'}</div><label for="proofFile">الملف الموقّع الذي أعاده العضو</label><button type="button" class="btn sec sm" data-act="proofpick">اختيار الملف الموقّع</button><input id="proofFile" type="file" accept="application/pdf,image/png,image/jpeg" hidden><div id="proofStatus" class="mute" role="status">PDF أو JPG أو PNG حتى 1 MB</div><label><input id="termsVerified" type="checkbox"> راجعت اسم العضو والإصدار والتوقيع في الملف</label><div class="actions"><button class="btn" data-act="termsaccept" data-id="${id}">حفظ واعتماد النسخة</button><button class="btn icon" data-act="close">إلغاء</button></div>`)
 }
 // Remote signing is opt-in. Owner credential is memory-only; not included in any backup.
-let signingSession=null;
+let signingSession=null,remotePollTimer=null;
 const remoteBusy=new Set();
 const enc64=b=>{let z='';for(let i=0;i<b.length;i+=8192)z+=String.fromCharCode(...b.subarray(i,i+8192));return btoa(z).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')};
 const dec64=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),x=>x.charCodeAt(0));
@@ -551,7 +551,7 @@ function signingSettings(){
  sheet(`<h2>ربط خدمة التوقيع الآمن</h2><div class="mute">تحتاج خدمة توقيع مهيأة خاصة بجمعيتي. المفتاح يبقى في ذاكرة هذه الجلسة فقط ولا يدخل في النسخة الاحتياطية.</div><label for="signOrigin">عنوان الخدمة HTTPS</label><input id="signOrigin" type="url" value="${esc(signingSession?.origin||'')}" placeholder="https://"><label for="signKey">مفتاح مسؤول الخدمة</label><input id="signKey" type="password" autocomplete="off"><div class="actions"><button class="btn" data-act="signconnect">تحقق واتصل</button><button class="btn icon" data-act="signdisconnect">قطع الاتصال</button><button class="btn icon" data-act="close">إغلاق</button></div>`)
 }
 async function signingConnect(){
- try{const origin=signingOrigin($('#signOrigin').value.trim()),key=$('#signKey').value.trim();if(!/^[A-Za-z0-9_-]{43}$/.test(key))throw Error('مفتاح الخدمة غير صالح');const session={origin,key};await signingPost('check',{},session);if(document.body.classList.contains('locked'))throw Error('أعد فتح التطبيق');signingSession=session;close();render();toast('تم الاتصال بخدمة التوقيع')}catch(e){toast(e.message||'تعذر الاتصال')}
+ try{const origin=signingOrigin($('#signOrigin').value.trim()),key=$('#signKey').value.trim();if(!/^[A-Za-z0-9_-]{43}$/.test(key))throw Error('مفتاح الخدمة غير صالح');const session={origin,key};await signingPost('check',{},session);if(document.body.classList.contains('locked'))throw Error('أعد فتح التطبيق');signingSession=session;startRemotePolling();close();render();toast('تم الاتصال بخدمة التوقيع')}catch(e){toast(e.message||'تعذر الاتصال')}
 }
 function signLink(q){return q.origin+'/sign#'+new URLSearchParams({id:q.id,t:q.token,k:q.key}).toString()}
 function showRemoteShare(id){
@@ -585,16 +585,20 @@ async function remotePull(id,quiet=false){
  if(q.origin!==session.origin){if(!quiet)toast('اتصل بالخدمة الأصلية للدعوة');return}if(remoteBusy.has(id))return;remoteBusy.add(id);
  try{
   const r=await signingPost('status',{id:q.id},session);
+  if(session!==signingSession||document.body.classList.contains('locked')||document.body.classList.contains('cover'))return;
   if(r.status==='signed'){
    let a;try{a=await remoteCrypto('open',q,'signature',r.response);
     if(a.id!==q.id||a.digest!==q.digest||a.version!==q.snapshot.version||a.name!==q.snapshot.member.trim()||a.consent!==true||!safeImage(a.signature)||!validateProof({name:'signature.png',type:'image/png',data:a.signature})||!Number.isFinite(r.signedAt))throw Error('invalid');
    }catch(_){await writing(()=>{const target=mem(id);if(target?.remoteInvite?.id!==q.id)throw Error('الدعوة تغيرت');target.remoteInvite.status='invalid';target.remoteInvite.invalidResponse=r.response;save();if(!quiet){render();showEdit(id);toast('الرد غير مطابق؛ حُفظ للمراجعة ولم يُعتمد. أنشئ رابطاً جديداً.')}});return}
+   if(session!==signingSession)return;
    await writing(()=>{const target=mem(id);if(target?.remoteInvite?.id!==q.id)throw Error('الدعوة تغيرت');if(target.remoteInvite.status==='accepted'){toast('هذا التوقيع معتمد سابقاً');return}target.remoteInvite.status='received';target.remoteInvite.returned={signature:a.signature,signedAt:new Date(r.signedAt).toISOString(),name:a.name,digest:a.digest};save();if(!quiet){render();showRemoteReview(id)}else toast('وصل توقيع '+target.name+' — افتح ملف العضو للمراجعة')});
   }else if(['expired','revoked'].includes(r.status))await writing(()=>{const target=mem(id);if(target?.remoteInvite?.id!==q.id)throw Error('الدعوة تغيرت');target.remoteInvite.status=r.status;save();if(!quiet){render();showEdit(id);toast('الرابط منتهي أو ملغى')}});
   else if(!quiet)toast('لم يصل توقيع العضو بعد');
  }catch(e){if(!quiet)toast(e.message||'تعذر جلب التوقيع')}finally{remoteBusy.delete(id)}
 }
 let remotePollIndex=0;
+function stopRemotePolling(){if(remotePollTimer!==null){clearInterval(remotePollTimer);remotePollTimer=null}}
+function startRemotePolling(){stopRemotePolling();if(signingSession)remotePollTimer=setInterval(()=>{pollRemote().catch(()=>{})},60000)}
 async function pollRemote(){
  if(!signingSession||document.hidden||document.body.classList.contains('locked')||document.body.classList.contains('cover')||$('#modal')?.classList.contains('open')||!['home','mem'].includes(tab))return;
  const list=S.members.filter(m=>m.remoteInvite?.status==='published'&&m.remoteInvite.origin===signingSession.origin);
@@ -1112,7 +1116,7 @@ function dispatch(t){
    case 'brandpick':$('#deliveryBrand')?.click();return;
    case 'proofpick':$('#proofFile')?.click();return;
    case 'signconnect':signingConnect();return;
-   case 'signdisconnect':signingSession=null;close();render();toast('انقطع الاتصال');return;
+   case 'signdisconnect':signingSession=null;stopRemotePolling();close();render();toast('انقطع الاتصال');return;
    case 'remoteprepare':remotePrepare(id);return;
    case 'remotepull':remotePull(id);return;
    case 'remotereview':showRemoteReview(id);return;
@@ -1219,7 +1223,7 @@ async function pinDone(){
  else if(PIN.mode==='off'){LK=null;saveLK();close();render();toast('انلغى القفل 🔓')}
  else if(PIN.mode==='change'){PIN.mode='set1';pinUI('الرمز الجديد','اختر رمز من 4 أرقام')}
 }
-function lockNow(){if(!LK?.h)return;signingSession=null;document.body.classList.remove('cover');document.body.classList.add('locked');close();PIN={...PIN,buf:'',mode:'unlock',el:$('#lockBox')};pinUI('','أدخل رمز الدخول');}
+function lockNow(){if(!LK?.h)return;signingSession=null;stopRemotePolling();document.body.classList.remove('cover');document.body.classList.add('locked');close();PIN={...PIN,buf:'',mode:'unlock',el:$('#lockBox')};pinUI('','أدخل رمز الدخول');}
 function unlock(){document.body.classList.remove('locked','cover');PIN.el=null;lastSeen=Date.now()}
 async function tryBio(){if(!LK?.cred)return;if(await bioCheck())unlock();}
 function pinSheet(mode,title,sub){PIN={...PIN,buf:'',mode,first:''};sheet(`<div class="row between"><h2 style="margin:0">قفل التطبيق</h2><button class="btn icon" data-act="close" aria-label="إغلاق">✕</button></div><div class="pinbox" id="pinSheet"></div>`);PIN.el=$('#pinSheet');pinUI(title,sub)}
@@ -1251,7 +1255,6 @@ document.addEventListener('keydown',e=>{if(!PIN.el||!document.contains(PIN.el))r
 if(!storageBlocked&&!hasFinancial())syncMonths();render();
 if(baseRaw===null&&!storageBlocked&&!LK?.h)writing(()=>save());
 if(LK?.h){lockNow();tryBio()}
-setInterval(()=>{pollRemote().catch(()=>{})},60000);
 if('serviceWorker' in navigator&&location.protocol==='https:'){navigator.serviceWorker.register('sw.js').catch(()=>{})}
 </script>
 </body>

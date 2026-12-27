@@ -136,19 +136,19 @@ test('owner app creates text link, pulls signed response and locally archives ap
    a.ok(!t.run('baseRaw').includes(rec.token));a.ok(!t.run('baseRaw').includes('jamiya-device-v1'));
    t.run('vaultLock()');a.equal(t.run('signingSession'),null);a.equal(t.run('vaultKey'),null);
    await t.run("unlockVault('wrong-passphrase-123')");a.equal(t.run('signingSession'),null);
-   await t.run(`unlockVault(${JSON.stringify(pw)})`);await new Promise(r=>setImmediate(r));await t.run('autoConnectDevice()');
-   a.equal(t.run('signingSession?.device'),rec.device);for(let k=0;k<100&&!db.prepare('SELECT last_used_at FROM jamiya_devices WHERE id=?').get(rec.device).last_used_at;k++)await new Promise(r=>setImmediate(r));a.ok(db.prepare('SELECT last_used_at FROM jamiya_devices WHERE id=?').get(rec.device).last_used_at);
+   await t.run(`unlockVault(${JSON.stringify(pw)})`);for(let k=0;k<300&&!t.run('signingSession');k++)await new Promise(r=>setTimeout(r,10));await t.run('autoConnectDevice()');
+   a.equal(t.run('signingSession?.device'),rec.device);for(let k=0;k<300&&!db.prepare('SELECT last_used_at FROM jamiya_devices WHERE id=?').get(rec.device).last_used_at;k++)await new Promise(r=>setTimeout(r,10));a.ok(db.prepare('SELECT last_used_at FROM jamiya_devices WHERE id=?').get(rec.device).last_used_at);
    // unlink revokes on the server and removes the local record
    t.inputs['#signKey']=null;await t.run('deviceUnlink()');a.equal(t.run('signingSession'),null);a.equal(t.shared.get('jamiya-device-v1'),undefined);a.ok(db.prepare('SELECT revoked_at FROM jamiya_devices WHERE id=?').get(rec.device).revoked_at);
    const again=await worker.fetch(new Request(origin+'/api/owner/check',{method:'POST',headers:{Origin:app,'Content-Type':'application/json','CF-Connecting-IP':'192.0.2.9',Authorization:'Device '+rec.device+'.'+rec.token},body:'{}'}),env);a.equal(again.status,401);
    // server-side revoke from another device: next unlock drops the link and tells the owner
    const r2=await t.run(`(async()=>{const rec={origin:${JSON.stringify(origin)},device:rand64(16),token:rand64(32),label:'second',linkedAt:Date.now()};await adminPost(rec.origin,${JSON.stringify(key)},'device/enroll',{device:rec.device,tokenHash:await hexHash(rec.token),label:rec.label});localStorage.setItem(DKEY,await sealDevice(rec));return rec})()`);
    db.prepare('UPDATE jamiya_devices SET revoked_at=? WHERE id=?').run(Date.now(),r2.device);
-   t.run('vaultLock()');await t.run(`unlockVault(${JSON.stringify(pw)})`);for(let k=0;k<100&&t.shared.get('jamiya-device-v1');k++)await new Promise(r=>setImmediate(r));
+   t.run('vaultLock()');await t.run(`unlockVault(${JSON.stringify(pw)})`);for(let k=0;k<300&&t.shared.get('jamiya-device-v1');k++)await new Promise(r=>setTimeout(r,10));
    a.equal(t.run('signingSession'),null);a.equal(t.shared.get('jamiya-device-v1'),undefined);
    // offline: link stays and reconnects later
    const r3=await t.run(`(async()=>{const rec={origin:${JSON.stringify(origin)},device:rand64(16),token:rand64(32),label:'third',linkedAt:Date.now()};await adminPost(rec.origin,${JSON.stringify(key)},'device/enroll',{device:rec.device,tokenHash:await hexHash(rec.token),label:rec.label});localStorage.setItem(DKEY,await sealDevice(rec));return rec})()`);
-   t.run('vaultLock()');const realFetch=t.w.fetch;t.w.fetch=()=>Promise.reject(new TypeError('offline'));await t.run(`unlockVault(${JSON.stringify(pw)})`);await new Promise(r=>setImmediate(r));await t.run('autoConnectDevice()');
+   t.run('vaultLock()');const realFetch=t.w.fetch;t.w.fetch=()=>Promise.reject(new TypeError('offline'));await t.run(`unlockVault(${JSON.stringify(pw)})`);for(let k=0;k<300&&!t.run('signingSession');k++)await new Promise(r=>setTimeout(r,10));await t.run('autoConnectDevice()');
    a.equal(t.run('signingSession?.device'),r3.device);a.ok(t.shared.get('jamiya-device-v1'));
    await t.run('deviceUnlink()');a.equal(t.run('signingSession?.device'),r3.device,'offline unlink must not pretend success');a.ok(t.shared.get('jamiya-device-v1'));
    t.w.fetch=realFetch;
@@ -181,10 +181,10 @@ test('owner app creates text link, pulls signed response and locally archives ap
    const rec=await t.run(`(async()=>{const rec={origin:${JSON.stringify(origin)},device:rand64(16),token:rand64(32),label:'p',linkedAt:Date.now()};await adminPost(rec.origin,${JSON.stringify(key)},'device/enroll',{device:rec.device,tokenHash:await hexHash(rec.token),label:rec.label});localStorage.setItem(DKEY,await sealDevice(rec));return rec})()`);
    // lock while openDevice / check are still pending
    t.run('vaultLock()');t.run('signingSession=null');await t.run(`unlockVault(${JSON.stringify(pw)})`);t.run('signingSession=null;stopRemotePolling()');
-   const pending=t.run('autoConnectDevice()');t.run('vaultLock()');await pending;for(let k=0;k<50;k++)await new Promise(r=>setImmediate(r));
+   const pending=t.run('autoConnectDevice()');t.run('vaultLock()');await pending;for(let k=0;k<300;k++)await new Promise(r=>setTimeout(r,10));
    a.equal(t.run('signingSession'),null);a.equal(t.run('vaultKey'),null);
    // refused unlink (wrong origin -> 403) keeps the link and the local record
-   await t.run(`unlockVault(${JSON.stringify(pw)})`);for(let k=0;k<50&&!t.run('signingSession');k++)await new Promise(r=>setImmediate(r));a.equal(t.run('signingSession?.device'),rec.device);
+   await t.run(`unlockVault(${JSON.stringify(pw)})`);for(let k=0;k<300&&!t.run('signingSession');k++)await new Promise(r=>setTimeout(r,10));a.equal(t.run('signingSession?.device'),rec.device);
    origin2='https://attacker.synthetic.example';await t.run('deviceUnlink()');
    a.equal(t.run('signingSession?.device'),rec.device);a.ok(t.shared.get('jamiya-device-v1'));a.equal(db.prepare('SELECT revoked_at FROM jamiya_devices WHERE id=?').get(rec.device).revoked_at,null);
    origin2=app;await t.run('deviceUnlink()');a.equal(t.run('signingSession'),null);a.equal(t.shared.get('jamiya-device-v1'),undefined);

@@ -6,13 +6,13 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
 function make(seed,lock){
  const errors=[],exports=[],vc=new VirtualConsole();vc.on('jsdomError',e=>errors.push(e.message));
  const dom=new JSDOM(html,{url:'https://synthetic.example/jamiya/',runScripts:'dangerously',pretendToBeVisual:true,virtualConsole:vc,beforeParse(w){
-  w.scrollTo=()=>{};Object.defineProperty(w.navigator,'locks',{value:{request:(name,opts,fn)=>Promise.resolve(fn())}});w.confirm=()=>true;Object.defineProperty(w,'crypto',{value:crypto.webcrypto});w.TextEncoder=TextEncoder;
+  w.scrollTo=()=>{};Object.defineProperty(w.navigator,'locks',{value:{request:(name,opts,fn)=>Promise.resolve(fn())}});w.confirm=()=>true;Object.defineProperty(w,'crypto',{value:crypto.webcrypto});w.TextEncoder=TextEncoder;w.TextDecoder=TextDecoder;
   w.URL.createObjectURL=b=>{exports.push(b);return 'blob:synthetic'};w.URL.revokeObjectURL=()=>{};
   const anchorClick=w.HTMLAnchorElement.prototype.click;w.HTMLAnchorElement.prototype.click=function(){if(this.download)return;anchorClick.call(this)};
   if(seed)w.localStorage.setItem(KEY,JSON.stringify(seed));if(lock)w.localStorage.setItem('jamiya-lock',JSON.stringify(lock));
  }});
  const w=dom.window,d=w.document,$=s=>{const el=d.querySelector(s);assert.ok(el,'missing '+s);return el},click=s=>$(s).click(),state=()=>JSON.parse(w.localStorage.getItem(KEY));
- return {dom,w,d,$,click,state,errors,exports,close:()=>w.close()};
+ return {dom,w,d,$,click,state,errors,exports,close:()=>{try{w.eval('clearTimeout(vaultTimer)')}catch(_){}w.close()}};
 }
 function add(a,name,half=false){
  // Works from home or member tab, through the actual existing form.
@@ -38,15 +38,15 @@ test('actual app: navigation, add/full and half shares, payment, receipt edit, b
   a.click('#sheet [data-act="close"]');a.click('[data-act="rcpt"][data-id="'+id+'"]');assert.match(a.$('.receipt').textContent,/إيصال دفع رقم 1/);assert.match(a.$('.receipt').textContent,/1,000/);
   a.click('[data-act="editpay"]');a.click('[data-act="pmethod"][data-v="كاش"]');a.click('[data-act="confirmpay"]');
   s=a.state();assert.equal(s.payments[month][id].amount,1000);assert.equal(s.payments[month][id].no,1);assert.equal(s.payments[month][id].method,'كاش');assert.equal(s.seq,2);
-  a.click('#sheet [data-act="close"]');a.click('#nav [data-tab="set"]');a.click('[data-act="export"]');assert.equal(a.exports.length,1);
+  a.click('#sheet [data-act="close"]');a.click('#nav [data-tab="set"]');await a.w.eval("activateVault('Synthetic-long-passphrase-42','Synthetic-long-passphrase-42')");a.click('[data-act="export"]');assert.equal(a.exports.length,1);
   const file=await new Promise((resolve,reject)=>{const r=new a.w.FileReader();r.onload=()=>resolve(r.result);r.onerror=reject;r.readAsText(a.exports[0])});
-  assert.deepEqual(JSON.parse(file),s);
+  assert.equal(JSON.parse(file).format,'jamiya-vault-v1');assert.ok(!file.includes(s.members[0].name));assert.deepEqual(JSON.parse(a.w.eval('JSON.stringify(S)')),s);
   b=make(s);assert.deepEqual(b.state(),s);
   c=make();c.click('#nav [data-tab="set"]');let opened=false;c.$('#imp').click=()=>{opened=true};c.click('[data-act="importpick"]');assert.ok(opened);
   const input=c.$('#imp');Object.defineProperty(input,'files',{value:[new c.w.File([file],'synthetic.json',{type:'application/json'})]});
   input.dispatchEvent(new c.w.Event('change',{bubbles:true}));
-  for(let i=0;i<40&&!c.state().members.length;i++)await pause(25);
-  assert.deepEqual(c.state(),s);assert.match(c.$('#sheet').textContent,/تم الاسترجاع/);
+  for(let i=0;i<40&&!c.d.querySelector('#backupPass');i++)await pause(25);
+  await c.w.eval("restoreEncrypted('Synthetic-long-passphrase-42')");assert.equal(c.state().format,'jamiya-vault-v1');assert.deepEqual(JSON.parse(c.w.eval('JSON.stringify(S)')),s);
   assert.deepEqual([...a.errors,...b.errors,...c.errors],[]);
  }finally{a.close();b?.close();c?.close()}
 });

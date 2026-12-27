@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>جمعيتي</title>
 <meta name="claude:search" content="تطبيق جوال لإدارة جمعية مالية خاصة بنظام الأسهم. مسؤول الجمعية يضيف الأعضاء وعدد أسهم كل عضو، ويرتب جدول الاستلام، ويسجل الدفعات الشهرية ويصدر إيصالات، وفيه الشروط والأحكام وتوقيع الأعضاء وأنصاف الأسهم. فيه قائمة المتأخرين وتذكير على واتساب. واجهة عربية خضراء بتبويبات سفلية، تشبه تطبيقات الدفعات والمحافظ.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-P2OtixJpZmg4YULHAL//N3ftZcToRnxy59Isel9ledU=' 'sha256-WH5d0nOgHWyCpEIChsrakiWGNrtTlmveJMNoFdpdXVk='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https:; worker-src 'self'; manifest-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#0b3d33">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.svg">
@@ -335,34 +337,48 @@ function normalizeData(d){
  if(x.voided!==undefined&&!Array.isArray(x.voided))throw Error('سجل إلغاء غير صالح');
  return x
 }
-let baseRaw=null,storageBlocked=false,storageError='';
+// Vault metadata is public; the AES key and decrypted records live in the active session only.
+const VAULT_FORMAT='jamiya-vault-v1',VAULT_ROUNDS=600000;
+let vaultKey=null,vaultSalt='',vaultEpoch=0,vaultBusy=false,vaultTimer=null;
+const isVault=o=>plain(o)&&o.format===VAULT_FORMAT;
+function vaultMeta(o){if(!isVault(o)||o.rounds!==VAULT_ROUNDS||!(/^[A-Za-z0-9_-]{22}$/).test(o.salt||'')||!(/^[A-Za-z0-9_-]{16}$/).test(o.iv||'')||typeof o.cipher!=='string'||o.cipher.length>18*LIMIT||!(/^[A-Za-z0-9_-]+$/).test(o.cipher))throw Error('ملف الخزنة غير صالح');return o}
+function strongVaultPassword(p){return typeof p==='string'&&p.length>=12&&p.length<=256&&!/^\d+$/.test(p)&&new Set(p).size>=6}
+async function deriveVault(p,salt){const k=await crypto.subtle.importKey('raw',new TextEncoder().encode(p),'PBKDF2',false,['deriveKey']);return crypto.subtle.deriveKey({name:'PBKDF2',salt:dec64(salt),iterations:VAULT_ROUNDS,hash:'SHA-256'},k,{name:'AES-GCM',length:256},false,['encrypt','decrypt'])}
+async function sealVault(data,key,salt){const iv=rand64(12),aad=new TextEncoder().encode(VAULT_FORMAT+':'+salt+':'+VAULT_ROUNDS),cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv:dec64(iv),additionalData:aad},key,new TextEncoder().encode(JSON.stringify(data)));return {format:VAULT_FORMAT,rounds:VAULT_ROUNDS,salt,iv,cipher:enc64(new Uint8Array(cipher))}}
+async function openVault(o,key){vaultMeta(o);const aad=new TextEncoder().encode(VAULT_FORMAT+':'+o.salt+':'+o.rounds),out=await crypto.subtle.decrypt({name:'AES-GCM',iv:dec64(o.iv),additionalData:aad},key,dec64(o.cipher));return normalizeData(JSON.parse(new TextDecoder().decode(out)))}
+let baseRaw=null,storageBlocked=false,storageError='',vaultEnabled=false;
 function load(){
- try{baseRaw=localStorage.getItem(KEY);return baseRaw===null?blank():normalizeData(JSON.parse(baseRaw))}
- catch(_){storageBlocked=true;storageError='تعذر قراءة البيانات. لم تُستبدل؛ نزّل النسخة الخام من الإعدادات أو استرجع نسخة سليمة.';return blank()}
+ try{baseRaw=localStorage.getItem(KEY);if(baseRaw===null)return blank();const raw=JSON.parse(baseRaw);if(isVault(raw)){vaultEnabled=true;vaultMeta(raw);return blank()}return normalizeData(raw)}
+ catch(_){storageBlocked=true;storageError='تعذر قراءة البيانات. لم تُستبدل؛ استرجع نسخة سليمة.';return blank()}
 }
 let S=load();
 function save(){
  if(localStorage.getItem(KEY)!==baseRaw)throw Error('البيانات تغيرت في نافذة أخرى. أعد تحميل التطبيق قبل أي تعديل.');
- const raw=JSON.stringify(S);
- localStorage.setItem(KEY,raw);baseRaw=raw;
+ if(vaultEnabled){
+  if(!vaultKey)throw Error('افتح الخزنة أولاً');
+  const key=vaultKey,epoch=vaultEpoch,previous=baseRaw,data=JSON.parse(JSON.stringify(S));
+  return sealVault(data,key,vaultSalt).then(o=>{if(epoch!==vaultEpoch||key!==vaultKey||localStorage.getItem(KEY)!==previous)throw Error('أُغلقت الخزنة أو تغيّرت البيانات. أعد المحاولة.');const raw=JSON.stringify(o);localStorage.setItem(KEY,raw);baseRaw=raw})
+ }
+ const raw=JSON.stringify(S);localStorage.setItem(KEY,raw);baseRaw=raw
 }
 function writing(fn,{recover=false}={}){
  const run=()=>{
-  const prior=JSON.stringify(S),blocked=storageBlocked,rawBefore=baseRaw;
+  const prior=JSON.stringify(S),blocked=storageBlocked,rawBefore=baseRaw,epoch=vaultEpoch;
+  const fail=e=>{
+   if(epoch!==vaultEpoch)return;
+   const committed=baseRaw!==rawBefore;S=committed?S:JSON.parse(prior);storageBlocked=committed?false:blocked;
+   const msg=committed?'حُفظ التعديل، لكن تعذر تحديث الواجهة. أعد فتح التطبيق.':e?.name==='QuotaExceededError'?'مساحة التخزين ممتلئة؛ لم يُحفظ التعديل. نزّل نسخة احتياطية.':e?.message||'تعذر الحفظ؛ لم يُعتمد التعديل.';
+   try{render()}catch(_){}toast(msg)
+  };
   try{
-   if(document.body.classList.contains('locked')||document.body.classList.contains('cover'))throw Error('افتح قفل التطبيق أولاً');
+   if(document.body.classList.contains('locked')||document.body.classList.contains('cover')||vaultEnabled&&!vaultKey)throw Error('افتح قفل التطبيق أولاً');
    if(storageBlocked&&!recover)throw Error(storageError);
    if(localStorage.getItem(KEY)!==baseRaw)throw Error('البيانات تغيرت في نافذة أخرى. أعد تحميل التطبيق قبل أي تعديل.');
-   fn();
-  }catch(e){
-   const committed=baseRaw!==rawBefore;S=JSON.parse(committed?baseRaw:prior);storageBlocked=committed?false:blocked;
-   const msg=committed?'حُفظ التعديل، لكن تعذر تحديث الواجهة. أعد فتح التطبيق.':e?.name==='QuotaExceededError'?'مساحة التخزين ممتلئة؛ لم يُحفظ التعديل. نزّل نسخة احتياطية.':e?.message||'تعذر الحفظ؛ لم يُعتمد التعديل.';
-   try{render()}catch(_){}toast(msg);
-  }
+   const result=fn();if(result?.then)return result.catch(fail)
+  }catch(e){fail(e)}
  };
  if(navigator.locks?.request)return navigator.locks.request('jamiya-data-write',{mode:'exclusive'},run).catch(()=>toast('تعذر الحصول على قفل الحفظ. أعد فتح التطبيق.'));
- // Browsers without Web Locks fail closed rather than risk concurrent writes.
- toast('هذا المتصفح لا يدعم قفل الحفظ الآمن. افتح التطبيق في Safari أو متصفح حديث.');
+ toast('هذا المتصفح لا يدعم قفل الحفظ الآمن. افتح التطبيق في Safari أو متصفح حديث.')
 }
 
 const $=s=>document.querySelector(s);
@@ -436,7 +452,12 @@ function lateList(){
  for(const m of S.members){const months=[];for(let i=0;i<=ci&&i<S.months.length;i++)if(isLate(i,m.id))months.push(i);if(months.length)out.push({m,months})}
  return out;
 }
-function waLink(m,text){return 'https://wa.me/'+phone(m.phone)+'?text='+encodeURIComponent(text)}
+function shareButton(text,label,cls='wa sm',recipient='',extra=''){return `<button type="button" class="btn ${cls}" data-act="sharetext" data-text="${esc(text)}" data-recipient="${esc(recipient)}" ${extra}>${esc(label)}</button>`}
+function showShareText(t){
+ const text=t.dataset.text||'',recipient=t.dataset.recipient||'اختر المستلم الصحيح';
+ sheet(`<h2>مشاركة نص</h2><p class="mute">المستلم المقصود: ${esc(recipient)}. راجع المحادثة قبل الإرسال.</p><textarea id="remoteText" readonly rows="10">${esc(text)}</textarea><div class="actions"><button class="btn wa" data-act="nativeshare">مشاركة النص</button><button class="btn sec" data-act="copyremote">نسخ النص</button>${t.dataset.record?`<button class="btn icon" data-act="${t.dataset.record}" data-id="${esc(t.dataset.id||'')}" data-i="${esc(t.dataset.i||'')}">تأكيد الإرسال الفعلي</button>`:''}<button class="btn icon" data-act="close">إغلاق</button></div>`)
+}
+async function nativeShareText(){const f=$('#remoteText');if(!f)return;if(navigator.share){try{await navigator.share({text:f.value});toast('راجع المحادثة وأكد الإرسال بعد إتمامه')}catch(e){if(e?.name!=='AbortError')toast('استخدم نسخ النص والمشاركة اليدوية')}}else{f.select();toast('انسخ النص وأرسله للمستلم الصحيح')}}
 /* ===== رسائل التذكير الذكية ===== */
 const TPL={
  before:['تذكير ودّي (قبل الموعد)','السلام عليكم {الاسم} 🌿\nتذكير ودّي بقسط جمعية «{الجمعية}» لشهر {الشهر}: {المبلغ} ({الأسهم}).\nآخر يوم للدفع: {آخر_موعد} ({الباقي}).\nالمستلم هالشهر: {المستلم}.\nجزاك الله خير.'],
@@ -459,11 +480,11 @@ function fill(k,m,i){
 const stageOf=(m,i)=>rec(i,m.id)?null:(isLate(i,m.id)||lateMonths(m.id).length)?'late':'before';
 function remindText(m,i){return fill(stageOf(m,i)||'before',m,i)}
 const remindedOn=(i,id)=>(S.reminded[i]||{})[id];
-function markReminded(i,id){(S.reminded[i]=S.reminded[i]||{})[id]=iso(new Date());save()}
+function markReminded(i,id){(S.reminded[i]=S.reminded[i]||{})[id]=iso(new Date());return save()}
 function remindedTxt(i,id){const d=remindedOn(i,id);if(!d)return '';const n=daysTo(parseIso(d));return n===0?'ذكّرته اليوم':n===-1?'ذكّرته أمس':'ذكّرته '+parseIso(d).toLocaleDateString('ar-AE-u-nu-latn',{day:'numeric',month:'long'})}
 function groupText(i){const P=S.payments[i]||{},n=S.members.filter(m=>P[m.id]).length,k=S.members.length-n;
  return `تحديث جمعية «${S.name}» · ${fmtM(i)}\n✅ دفعوا: ${n} من ${S.members.length}\n${k?`⏳ باقي: ${k} · آخر موعد ${fmtD(dueDate(i))}`:allPaid(i)?'🎉 اكتمل المبلغ':'تحتاج الدفعات والجدول إلى مراجعة'}\nالمستلم هالشهر: ${recipNames(i)} (${fmtD(payoutDate(i))})`}
-function waBtn(m,i,k,label,cls='sm'){return m.phone?`<a class="btn wa ${cls}" target="_blank" href="${waLink(m,fill(k,m,i))}" data-act="wa" data-id="${m.id}" data-i="${i}">${label}</a>`:`<button class="btn icon ${cls}" data-act="edit" data-id="${m.id}">أضف رقمه</button>`}
+function waBtn(m,i,k,label,cls='sm'){return m.phone?shareButton(fill(k,m,i),label,'wa '+cls,m.name,`data-record="wa" data-id="${esc(m.id)}" data-i="${i}"`):`<button class="btn icon ${cls}" data-act="edit" data-id="${m.id}">أضف رقمه</button>`}
 let toastT;function toast(t){const e=$('#toast');e.textContent=t;e.classList.add('show');clearTimeout(toastT);toastT=setTimeout(()=>e.classList.remove('show'),2200)}
 function avc(n){let h=0;for(const ch of String(n||''))h=(h*31+ch.charCodeAt(0))>>>0;return 'c'+(h%6)}
 const avatar=(m,extra='')=>`<div class="av ${avc(m?.name)} ${extra}">${initial(m?.name)}</div>`;
@@ -519,7 +540,7 @@ function editTerms(){
 }
 function showTermsText(id){
  const m=mem(id),q=m?.termsRequest;if(!q)return;const t=snapshotText(q.snapshot);
- sheet(`<h2>نص الشروط</h2><textarea id="remoteText" rows="12" readonly>${esc(t)}</textarea><div class="actions">${phone(m.phone)?`<a class="btn wa" target="_blank" rel="noopener noreferrer" href="${waLink(m,t)}">فتح واتساب</a>`:''}<button class="btn sec" data-act="copyremote">نسخ النص</button><button class="btn icon" data-act="close">إغلاق</button></div>`)
+ sheet(`<h2>نص الشروط</h2><textarea id="remoteText" rows="12" readonly>${esc(t)}</textarea><div class="actions"><button class="btn wa" data-act="nativeshare">مشاركة النص</button><button class="btn sec" data-act="copyremote">نسخ النص</button><button class="btn icon" data-act="close">إغلاق</button></div>`)
 }
 function showTermsReturn(id){
  const m=mem(id),q=m?.termsRequest;if(!q){toast('جهّز نسخة الشروط للإرسال أولاً');return}
@@ -551,13 +572,14 @@ function signingSettings(){
  sheet(`<h2>ربط خدمة التوقيع الآمن</h2><div class="mute">تحتاج خدمة توقيع مهيأة خاصة بجمعيتي. المفتاح يبقى في ذاكرة هذه الجلسة فقط ولا يدخل في النسخة الاحتياطية.</div><label for="signOrigin">عنوان الخدمة HTTPS</label><input id="signOrigin" type="url" value="${esc(signingSession?.origin||'')}" placeholder="https://"><label for="signKey">مفتاح مسؤول الخدمة</label><input id="signKey" type="password" autocomplete="off"><div class="actions"><button class="btn" data-act="signconnect">تحقق واتصل</button><button class="btn icon" data-act="signdisconnect">قطع الاتصال</button><button class="btn icon" data-act="close">إغلاق</button></div>`)
 }
 async function signingConnect(){
- try{const origin=signingOrigin($('#signOrigin').value.trim()),key=$('#signKey').value.trim();if(!/^[A-Za-z0-9_-]{43}$/.test(key))throw Error('مفتاح الخدمة غير صالح');const session={origin,key};await signingPost('check',{},session);if(document.body.classList.contains('locked'))throw Error('أعد فتح التطبيق');signingSession=session;startRemotePolling();close();render();toast('تم الاتصال بخدمة التوقيع')}catch(e){toast(e.message||'تعذر الاتصال')}
+ try{if(!vaultEnabled||!vaultKey)throw Error('فعّل الخزنة المشفرة أولاً');if(location.hostname.endsWith('.github.io'))throw Error('خدمة التوقيع تحتاج نطاقاً مستقلاً غير مشترك');const origin=signingOrigin($('#signOrigin').value.trim()),key=$('#signKey').value.trim();if(!/^[A-Za-z0-9_-]{43}$/.test(key))throw Error('مفتاح الخدمة غير صالح');const session={origin,key};await signingPost('check',{},session);if(document.body.classList.contains('locked'))throw Error('أعد فتح التطبيق');signingSession=session;startRemotePolling();close();render();toast('تم الاتصال بخدمة التوقيع')}catch(e){toast(e.message||'تعذر الاتصال')}
 }
-function signLink(q){return q.origin+'/sign#'+new URLSearchParams({id:q.id,t:q.token,k:q.key}).toString()}
+const invitationToken=async(id,challenge,secret)=>enc64(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('jamiya-member-v2:'+id+':'+challenge+':'+secret))));
+function signLink(q){if(!q.challenge)throw Error('دعوة قديمة؛ ألغها وأنشئ رابطاً آمناً جديداً');return q.origin+'/sign#'+new URLSearchParams({id:q.id,t:q.challenge}).toString()}
 function showRemoteShare(id){
- const m=mem(id),q=m?.remoteInvite;if(!q||q.status!=='published')return;
+ const m=mem(id),q=m?.remoteInvite;if(!q||q.status!=='published')return;if(!q.challenge){toast('ألغ الدعوة القديمة وأنشئ رابطاً آمناً جديداً');return}
  const msg=snapshotText(q.snapshot)+'\n\nللتوقيع الإلكتروني، افتح رابطك الخاص (لا تشاركه):\n'+signLink(q);
- sheet(`<h2>إرسال الشروط نصاً للعضو</h2><div class="mute">${esc(m.name)} · الإصدار ${q.snapshot.version} · رابط خاص محدود الصلاحية</div><textarea id="remoteText" readonly rows="11">${esc(msg)}</textarea><div class="actions">${phone(m.phone)?`<a target="_blank" rel="noopener noreferrer" class="btn wa" href="${waLink(m,msg)}">فتح واتساب للإرسال</a>`:''}<button class="btn sec" data-act="copyremote">نسخ النص والرابط</button><button class="btn icon" data-act="remotemarksent" data-id="${id}">سجلت الإرسال</button><button class="btn icon" data-act="close">إغلاق</button></div><p class="mute">فتح واتساب لا يعني الإرسال؛ سجّل وقت الإرسال بعد إتمامه.</p>`)
+ sheet(`<h2>إرسال الشروط نصاً للعضو</h2><div class="mute">${esc(m.name)} · الإصدار ${q.snapshot.version} · رابط خاص محدود الصلاحية</div><textarea id="remoteText" readonly rows="11">${esc(msg)}</textarea><div class="actions"><button class="btn wa" data-act="nativeshare">مشاركة النص والرابط</button><button class="btn sec" data-act="copyremote">نسخ النص والرابط</button><button class="btn icon" data-act="remotemarksent" data-id="${id}">سجلت الإرسال</button><button class="btn sec" data-act="copyinvitecode" data-id="${id}">نسخ رمز التوقيع المنفصل</button><button class="btn icon" data-act="close">إغلاق</button></div><p class="mute">أرسل رمز التوقيع عبر قناة منفصلة موثوقة بعد التحقق من هوية العضو، لا في نفس الرسالة. فتح نافذة المشاركة لا يعني الإرسال؛ سجّل وقت الإرسال بعد إتمامه.</p>`)
 }
 async function remotePrepare(id){
  if(!signingSession){signingSettings();return}if(remoteBusy.has(id))return;remoteBusy.add(id);
@@ -566,18 +588,19 @@ async function remotePrepare(id){
   if(!m)return;if(q&&['published','prepared'].includes(q.status)&&q.origin!==session.origin)throw Error('اتصل بالخدمة الأصلية لهذه الدعوة');
   if(q&&q.status==='published'){if(snapshotText(q.snapshot)!==snapshotText(termsSnapshot(m)))throw Error('تغيرت الشروط منذ إنشاء الرابط. اجلب التوقيع السابق أو ألغ الرابط ثم أنشئ نسخة جديدة.');showRemoteShare(id);return}
   if(q&&q.status==='received'){showRemoteReview(id);return}
+  if(q&&q.status==='prepared'&&!q.challenge)throw Error('ألغ الدعوة القديمة وأنشئ رابطاً آمناً جديداً');
   if(q&&q.status==='prepared'&&snapshotText(q.snapshot)!==snapshotText(termsSnapshot(m)))throw Error('تغيرت الشروط؛ ألغ الدعوة السابقة قبل إصدار رابط جديد.');
   if(!q||!['prepared','published'].includes(q.status)){
    const snap=termsSnapshot(m),contents=snapshotText(snap),digest=await hexHash(contents);
-   q={id:rand64(16),token:rand64(32),key:rand64(32),origin:session.origin,snapshot:snap,digest,status:'prepared',createdAt:new Date().toISOString()};
-   q.cipher=await remoteCrypto('seal',q,'invite',{member:snap.member,version:snap.version,digest,text:contents});
+   q={id:rand64(16),challenge:rand64(32),key:rand64(32),origin:session.origin,snapshot:snap,digest,status:'prepared',createdAt:new Date().toISOString()};
+   q.token=await invitationToken(q.id,q.challenge,q.key);q.cipher=await remoteCrypto('seal',q,'invite',{member:snap.member,version:snap.version,digest,text:contents});
    if(q.cipher.length>90000)throw Error('نص الشروط طويل جداً؛ اختصره قبل الإرسال');
-   await writing(()=>{const target=mem(id);if(!target||snapshotText(termsSnapshot(target))!==contents)throw Error('تغيرت شروط العضو أثناء تجهيز الرابط؛ أعد المحاولة');if(target.remoteInvite)(target.remoteHistory=target.remoteHistory||[]).push(target.remoteInvite);target.remoteInvite=q;save()});
+   await writing(async()=>{const target=mem(id);if(!target||snapshotText(termsSnapshot(target))!==contents)throw Error('تغيرت شروط العضو أثناء تجهيز الرابط؛ أعد المحاولة');if(target.remoteInvite)(target.remoteHistory=target.remoteHistory||[]).push(target.remoteInvite);target.remoteInvite=q;if(vaultEnabled)await save();else save()});
    if(mem(id)?.remoteInvite?.id!==q.id)throw Error('لم تُحفظ الدعوة محلياً؛ لم تُنشأ على الخادم');
   }
   const r=await signingPost('create',{id:q.id,tokenHash:await hexHash(q.token),cipher:q.cipher},session);
   if(r.id!==q.id||!Number.isFinite(r.expiresAt))throw Error('رد غير مطابق للدعوة');
-  await writing(()=>{const target=mem(id);if(target?.remoteInvite?.id!==q.id)throw Error('الدعوة تغيرت');target.remoteInvite.status='published';target.remoteInvite.expiresAt=r.expiresAt;save();render();showRemoteShare(id)});
+  await writing(async()=>{const target=mem(id);if(target?.remoteInvite?.id!==q.id)throw Error('الدعوة تغيرت');target.remoteInvite.status='published';target.remoteInvite.expiresAt=r.expiresAt;if(vaultEnabled)await save();else save();render();showRemoteShare(id)});
  }catch(e){toast(e.message||'تعذر تجهيز الرابط')}finally{remoteBusy.delete(id)}
 }
 async function remotePull(id,quiet=false){
@@ -589,10 +612,10 @@ async function remotePull(id,quiet=false){
   if(r.status==='signed'){
    let a;try{a=await remoteCrypto('open',q,'signature',r.response);
     if(a.id!==q.id||a.digest!==q.digest||a.version!==q.snapshot.version||a.name!==q.snapshot.member.trim()||a.consent!==true||!safeImage(a.signature)||!validateProof({name:'signature.png',type:'image/png',data:a.signature})||!Number.isFinite(r.signedAt))throw Error('invalid');
-   }catch(_){await writing(()=>{const target=mem(id);if(target?.remoteInvite?.id!==q.id)throw Error('الدعوة تغيرت');target.remoteInvite.status='invalid';target.remoteInvite.invalidResponse=r.response;save();if(!quiet){render();showEdit(id);toast('الرد غير مطابق؛ حُفظ للمراجعة ولم يُعتمد. أنشئ رابطاً جديداً.')}});return}
+   }catch(_){await writing(async()=>{const target=mem(id);if(target?.remoteInvite?.id!==q.id)throw Error('الدعوة تغيرت');target.remoteInvite.status='invalid';target.remoteInvite.invalidResponse=r.response;if(vaultEnabled)await save();else save();if(!quiet){render();showEdit(id);toast('الرد غير مطابق؛ حُفظ للمراجعة ولم يُعتمد. أنشئ رابطاً جديداً.')}});return}
    if(session!==signingSession)return;
-   await writing(()=>{const target=mem(id);if(target?.remoteInvite?.id!==q.id)throw Error('الدعوة تغيرت');if(target.remoteInvite.status==='accepted'){toast('هذا التوقيع معتمد سابقاً');return}target.remoteInvite.status='received';target.remoteInvite.returned={signature:a.signature,signedAt:new Date(r.signedAt).toISOString(),name:a.name,digest:a.digest};save();if(!quiet){render();showRemoteReview(id)}else toast('وصل توقيع '+target.name+' — افتح ملف العضو للمراجعة')});
-  }else if(['expired','revoked'].includes(r.status))await writing(()=>{const target=mem(id);if(target?.remoteInvite?.id!==q.id)throw Error('الدعوة تغيرت');target.remoteInvite.status=r.status;save();if(!quiet){render();showEdit(id);toast('الرابط منتهي أو ملغى')}});
+   await writing(async()=>{const target=mem(id);if(target?.remoteInvite?.id!==q.id)throw Error('الدعوة تغيرت');if(target.remoteInvite.status==='accepted'){toast('هذا التوقيع معتمد سابقاً');return}target.remoteInvite.status='received';target.remoteInvite.returned={signature:a.signature,signedAt:new Date(r.signedAt).toISOString(),name:a.name,digest:a.digest};if(vaultEnabled)await save();else save();if(!quiet){render();showRemoteReview(id)}else toast('وصل توقيع '+target.name+' — افتح ملف العضو للمراجعة')});
+  }else if(['expired','revoked'].includes(r.status))await writing(async()=>{const target=mem(id);if(target?.remoteInvite?.id!==q.id)throw Error('الدعوة تغيرت');target.remoteInvite.status=r.status;if(vaultEnabled)await save();else save();if(!quiet){render();showEdit(id);toast('الرابط منتهي أو ملغى')}});
   else if(!quiet)toast('لم يصل توقيع العضو بعد');
  }catch(e){if(!quiet)toast(e.message||'تعذر جلب التوقيع')}finally{remoteBusy.delete(id)}
 }
@@ -613,7 +636,7 @@ function showRemoteReview(id){
 async function remoteRevoke(id){
  const q=mem(id)?.remoteInvite,session=signingSession;if(!q||!session){signingSettings();return}if(q.origin!==session.origin){toast('اتصل بالخدمة الأصلية');return}
  if(!confirm('إلغاء الرابط السابق؟ لن يستطيع العضو التوقيع عليه.'))return;
- try{await signingPost('revoke',{id:q.id},session);await writing(()=>{const m=mem(id);if(m?.remoteInvite?.id!==q.id)throw Error('الدعوة تغيرت');m.remoteInvite.status='revoked';save();render();showEdit(id)})}catch(e){toast(e.message||'تعذر إلغاء الرابط؛ اسحب حالة التوقيع أولاً')}
+ try{await signingPost('revoke',{id:q.id},session);await writing(async()=>{const m=mem(id);if(m?.remoteInvite?.id!==q.id)throw Error('الدعوة تغيرت');m.remoteInvite.status='revoked';if(vaultEnabled)await save();else save();render();showEdit(id)})}catch(e){toast(e.message||'تعذر إلغاء الرابط؛ اسحب حالة التوقيع أولاً')}
 }
 function termsText(m){
  const head=`شروط وأحكام جمعية «${S.name}»`+(m?`\nالعضو: ${m.name} · ${shareTxt(m.shares)} · القسط ${money(due(m))}${monthsOf(m.id).length?`\nشهر الاستلام: ${monthsOf(m.id).map(fmtM).join('، ')}`:''}`:'');
@@ -711,7 +734,7 @@ async function buildDoc(kind,id,i){
 let PDF=null;
 async function makeDoc(kind,id,i,before=''){
  sheet(`${before}<div class="empty">جاري تجهيز الملف…</div>`);
- try{PDF=await buildDoc(kind,id,i)}catch(e){sheet(`<h2>صار خطأ</h2><p class="mute">${esc(e.message||e)}</p><div class="actions"><button class="btn" data-act="close">تمام</button></div>`);return}
+ const epoch=vaultEpoch;try{const result=await buildDoc(kind,id,i);if(epoch!==vaultEpoch||vaultEnabled&&!vaultKey)return;PDF=result}catch(e){sheet(`<h2>صار خطأ</h2><p class="mute">${esc(e.message||e)}</p><div class="actions"><button class="btn" data-act="close">تمام</button></div>`);return}
  const m=mem(id);
  sheet(`${before}<div class="row between"><h2 style="margin:0">${esc(PDF.name.replace(/\.pdf$/,''))}</h2><button class="btn icon" data-act="close" aria-label="إغلاق">✕</button></div>
  <img src="${PDF.preview}" alt="معاينة الصفحة الأولى" style="display:block;width:100%;max-width:360px;margin:12px auto;border:1px solid var(--line);border-radius:8px;box-shadow:0 4px 14px rgba(0,0,0,.08)">
@@ -795,7 +818,7 @@ function readBrand(input){
   const c=document.createElement('canvas'),scale=Math.min(1,960/Math.max(im.width,im.height));c.width=Math.round(im.width*scale);c.height=Math.round(im.height*scale);const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(im,0,0,c.width,c.height);
   const jpeg=c.toDataURL('image/jpeg',.83);
   if(!safeImage(jpeg)){toast('الصورة غير صالحة');return}
-  writing(()=>{S.deliveryBrand=jpeg;save();render();toast('تم حفظ هوية إيصال التسليم على الجهاز')})
+  writing(async()=>{S.deliveryBrand=jpeg;if(vaultEnabled)await save();else save();render();toast('تم حفظ هوية إيصال التسليم على الجهاز')})
  };fr.onerror=()=>toast('تعذر قراءة الصورة');fr.readAsDataURL(f)
 }
 /* ===== تسجيل الدفعة ===== */
@@ -829,9 +852,9 @@ function showRemind(i){
  sheet(`<div class="row between"><h2 style="margin:0">تذكيرات ${fmtM(i)}</h2><button class="btn icon" data-act="close" aria-label="إغلاق">✕</button></div>
  <div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap"><span class="chip ${daysTo(dueDate(i))<0?'red':'gold'}">${leftTxt(i)}</span><span class="chip gray">${S.members.length-un.length} من ${S.members.length} دفعوا</span></div>
  ${ready?`<div class="tile" style="background:var(--gold2)"><div class="grow"><div class="name">اكتمل المبلغ 🎉</div><div class="mute">بلّغ المستلم إن مبلغه جاهز</div></div>${recips(i).map(rid=>waBtn(mem(rid),i,'ready','تبليغ')).join('')}</div>`:''}
- ${un.length?`${next?`<a class="btn wa block" style="margin-top:14px" target="_blank" href="${waLink(next,remindText(next,i))}" data-act="wa" data-id="${next.id}" data-i="${i}" data-again="1">ذكّر التالي: ${esc(next.name)}</a>`:`<div class="mute" style="text-align:center;margin-top:14px">ذكّرت الكل اليوم ✓</div>`}
+ ${un.length?`${next?shareButton(remindText(next,i),'ذكّر التالي: '+next.name,'wa block',next.name,`data-record="wa" data-id="${esc(next.id)}" data-i="${i}"`):`<div class="mute" style="text-align:center;margin-top:14px">ذكّرت الكل اليوم ✓</div>`}
  <div class="list" style="margin-top:8px">${un.map(m=>{const st=stageOf(m,i),lm=lateMonths(m.id);return `<div class="item">${avatar(m)}<div class="grow"><div class="name">${esc(m.name)}</div><div class="mute" style="font-size:13px">${st==='late'?`<span style="color:var(--red)">متأخر${lm.length>1?` ${lm.length} أشهر`:''} · ${money(due(m)*Math.max(lm.length,1))}</span>`:money(due(m))}${remindedOn(i,m.id)?` · ${remindedTxt(i,m.id)}`:''}</div></div>${waBtn(m,i,st,remindedOn(i,m.id)?'مرة ثانية':'تذكير')}</div>`}).join('')}</div>`:''}
- <div class="actions" style="margin-top:12px;justify-content:space-between"><a class="btn sec sm" target="_blank" href="https://wa.me/?text=${encodeURIComponent(groupText(i))}">ملخص للقروب</a><button class="btn icon sm" data-act="gotpl">تعديل نص الرسائل</button></div>`,'remind');
+ <div class="actions" style="margin-top:12px;justify-content:space-between">${shareButton(groupText(i),'ملخص للقروب','sec sm','مجموعة الجمعية')}<button class="btn icon sm" data-act="gotpl">تعديل نص الرسائل</button></div>`,'remind');
 }
 function showTpl(){
  sheet(`<div class="row between"><h2 style="margin:0">نص الرسائل</h2><button class="btn icon" data-act="close" aria-label="إغلاق">✕</button></div>
@@ -883,6 +906,7 @@ function stepsCard(){
 }
 
 function render(){
+ if(vaultEnabled&&!vaultKey)return;
  $('#title').textContent=S.name;document.querySelector('header').style.paddingBottom=(tab==='home'&&S.members.length)?'64px':'';
  $('#sub').textContent=S.members.length?`${S.members.length} أعضاء · ${totalShares()} أسهم · السهم ${money(S.amount)} شهرياً`:'ابدأ بإضافة الأعضاء';
  $('#nav').innerHTML=NAV.map(([k,t,ic])=>`<button class="${tab===k?'on':''}" data-tab="${k}"${tab===k?' aria-current="page"':''}><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${ic}</svg>${t}</button>`).join('');
@@ -942,7 +966,7 @@ function vSched(){
  if(!S.months.length)return `<div class="card empty">أضف الأعضاء وأسهمهم، وبيطلع لك الجدول هنا.<br><br><button class="btn" data-tab="mem">الأعضاء</button></div>`;
  const ci=curIdx();
  return `${halfWarn()}${scheduleCard()}<div class="card"><div class="mute">رتّب الاستلام ↑↓. كل شهر مبلغ الاستلام ${money(pot())}، وإذا الشهر لنصين كل واحد ياخذ ${money(pot()/2)}. التبديل بموافقة الطرفين وقبلها بأسبوع.</div>
- ${S.members.length?`<div style="margin-top:10px"><a class="btn wa sm" target="_blank" href="https://wa.me/?text=${encodeURIComponent(schedText())}" data-act="schedsent">${S.schedSent?'✓ أرسلته · إرسال مرة ثانية':'إرسال الجدول للأعضاء'}</a></div>`:''}</div>
+ ${S.members.length?`<div style="margin-top:10px">${shareButton(schedText(),S.schedSent?'✓ أرسلته · إرسال مرة ثانية':'إرسال الجدول للأعضاء','wa sm','أعضاء الجمعية','data-record="schedsent"')}</div>`:''}</div>
  <div class="card list">${S.months.map((p,i)=>{const st=S.paidOut[i]?'<span class="chip">سُلّمت</span>':i===ci?'<span class="chip gold">الحالي</span>':i<ci?'<span class="chip red">لم تُسلّم</span>':'';return `<div class="item"><div class="av ${i===ci?'cur':'c0'}">${i+1}</div><div class="grow"><div class="name">${esc(recipNames(i))}${isSplit(i)?' <span class="chip gray">نص + نص</span>':''}</div><div class="mute">${fmtM(i)} · يوم ${S.payDay} ${st}</div></div><div class="actions"><button class="btn icon sm" data-act="up" data-i="${i}" aria-label="لفوق" ${scheduleApproved()||i===0||hasOutEvidence(i)||hasOutEvidence(i-1)?'disabled':''}>↑</button><button class="btn icon sm" data-act="down" data-i="${i}" aria-label="لتحت" ${scheduleApproved()||i===S.months.length-1||hasOutEvidence(i)||hasOutEvidence(i+1)?'disabled':''}>↓</button></div></div>`}).join('')}</div>`;
 }
 function schedText(){return `جدول استلام جمعية «${S.name}» (مبلغ الاستلام ${money(pot())})\n`+S.months.map((_,i)=>`${i+1}. ${fmtM(i)}: ${recipNames(i)}${isSplit(i)?' (نص لكل واحد)':''}`).join('\n')}
@@ -966,19 +990,20 @@ function vSet(){
  <div class="card"><div class="row between"><div><h2 style="margin:0">رسائل الواتساب</h2><div class="mute">التذكير الودّي، المتأخر، تبليغ المستلم، والشكر</div></div><button class="btn sec sm" data-act="gotpl">تعديل</button></div></div>
  <div class="card"><div class="row between"><div><h2 style="margin:0">توقيعك</h2><div class="mute">ينحط على الإيصالات وملف الشروط</div></div>${S.mgrSig?`<img src="${S.mgrSig}" alt="توقيعك" style="height:44px;max-width:120px;object-fit:contain">`:''}</div><div style="margin-top:10px"><button class="btn ${S.mgrSig?'sec':''} sm" data-act="mgrsig">${S.mgrSig?'تغيير التوقيع':'إضافة توقيعك ✍'}</button></div></div>
  <div class="card"><div class="row between"><h2 style="margin:0">الشروط والأحكام</h2><div class="actions"><button class="btn sec sm" data-act="terms">عرض</button><button class="btn sm" data-act="termsedit">تعديل</button></div></div><div class="mute" style="margin-top:6px">تتحدث الأرقام فيها بروحها من الإعدادات. ترسلها لكل عضو من صفحته.</div>
-  <div class="actions" style="justify-content:flex-start;margin-top:10px"><a class="btn wa sm" target="_blank" href="https://wa.me/?text=${encodeURIComponent(termsText())}">إرسال للقروب</a></div></div>
- ${lockCard()}
+  <div class="actions" style="justify-content:flex-start;margin-top:10px">${shareButton(termsText(),'إرسال للقروب','wa sm','مجموعة الجمعية')}</div></div>
+ ${vaultCard()}
+ ${vaultEnabled?'':lockCard()}
  <div class="card"><h2>التوقيع عن بُعد</h2><div class="mute">${signingSession?'متصل في هذه الجلسة':'غير متصل — يحتاج رابط خدمة التوقيع ومفتاح المسؤول'}</div><button class="btn sec sm" data-act="signsettings">إعداد خدمة التوقيع</button></div>
  <div class="card"><h2>هوية إيصال التسليم</h2>${brandMarkup()}<label for="deliveryBrand">صورة طلال الشامسي</label><button type="button" class="btn sec sm" data-act="brandpick">اختيار الصورة</button><input id="deliveryBrand" type="file" accept="image/jpeg,image/png" hidden><div class="mute">تظهر في إيصال التسليم وملف PDF فقط، وتُحفظ على الجهاز وفي النسخة الاحتياطية.</div></div>
- <div class="card"><h2>نسخة احتياطية</h2><div class="mute">البيانات محفوظة على هالجوال بس. خذ نسخة كل فترة وارسلها لنفسك.</div>
-  <div class="actions" style="justify-content:flex-start;margin-top:10px"><button class="btn sec" data-act="export">تنزيل نسخة</button><button type="button" class="btn sec" data-act="importpick">استرجاع نسخة</button><input type="file" id="imp" accept=".json,application/json" hidden></div></div>
+ <div class="card"><h2>نسخة احتياطية</h2><div class="mute">نزّل نسخة مشفّرة واحفظ كلمة المرور في مكان آمن. لا ترسل النسخة إلى الآخرين.</div>
+  <div class="actions" style="justify-content:flex-start;margin-top:10px"><button class="btn sec" data-act="export">تنزيل نسخة مشفّرة</button><button type="button" class="btn sec" data-act="importpick">استرجاع نسخة</button><input type="file" id="imp" accept=".json,application/json" hidden></div></div>
  <div class="card"><h2>بدء جمعية جديدة</h2><div class="mute">يمسح كل الأعضاء والدفعات.</div><div style="margin-top:10px"><button class="btn red" data-act="reset">مسح كل شي</button></div></div>`;
 }
 
 let curSheet='';
 let sheetTrigger=null;
 const sheetChrome=()=>[document.querySelector('header'),$('#view'),$('#nav')];
-function sheet(html,kind=''){
+function sheet(html,kind=''){if(vaultEnabled&&!vaultKey)return;
  resetProof(); const modal=$('#modal'),panel=$('#sheet');
  if(!modal.classList.contains('open'))sheetTrigger=document.activeElement;
  curSheet=kind;panel.innerHTML=html;modal.classList.add('open');
@@ -1019,7 +1044,7 @@ function showTerms(){sheet(`<div class="row between"><h2 style="margin:0">الش
 function showReceipt(id,i){
  const m=mem(id),r=rec(i,id);if(!m||!r)return;
  sheet(`<div class="receipt"><div class="t">إيصال استلام المبلغ · إيصال دفع رقم ${r.no}</div>${receiptText(m,i).split('\n').slice(1).map(l=>`<div>${esc(l)}</div>`).join('')}</div>
- <div class="actions noprint"><button class="btn" data-act="pdf" data-kind="pay" data-id="${id}" data-i="${i}">ملف PDF</button>${m.phone?`<a class="btn wa" target="_blank" href="${waLink(m,receiptText(m,i))}">نص واتساب</a>`:''}</div>
+ <div class="actions noprint"><button class="btn" data-act="pdf" data-kind="pay" data-id="${id}" data-i="${i}">ملف PDF</button>${m.phone?shareButton(receiptText(m,i),'مشاركة نص الإيصال','wa',m.name):''}</div>
  ${proofInfo('pay',i,id,r)}<div class="actions noprint" style="margin-top:10px;justify-content:space-between"><button class="btn red sm" data-act="unpay" data-id="${id}" data-i="${i}" ${hasOutEvidence(i)?'disabled':''}>إلغاء الدفعة</button><div class="row" style="gap:8px"><button class="btn sec sm" data-act="editpay" data-id="${id}" data-i="${i}">تعديل</button><button class="btn icon sm" data-act="close">إغلاق</button></div></div>`);
 }
 function showLog(id){
@@ -1031,7 +1056,7 @@ function showLog(id){
   return `<div class="item"><div class="grow"><div class="name">${fmtM(i)}${mine}</div><div class="mute">${r?`${money(r.amount)} · ${fmtD(parseIso(r.date))}`:money(due(m))}</div></div>${st}${r?`<button class="btn sec sm" data-act="rcpt" data-id="${id}" data-i="${i}">إيصال</button>`:''}</div>`}).join('');
  sheet(`<div class="row between"><h2 style="margin:0">سجل ${esc(m.name)}</h2><button class="btn icon" data-act="close" aria-label="إغلاق">✕</button></div>
  <div class="stat"><div><b>${money(paid)}</b><span class="mute">دفع</span></div><div><b style="color:${owed?'var(--red)':'inherit'}">${money(owed)}</b><span class="mute">عليه الحين</span></div><div><b>${shareTxt(m.shares)}</b><span class="mute">الأسهم</span></div></div>
- ${m.phone?`<div class="actions" style="justify-content:flex-start;margin-top:10px"><a class="btn wa sm" target="_blank" href="${waLink(m,`سجل ${m.name} في جمعية «${S.name}»\nدفع: ${money(paid)}\nعليه الحين: ${money(owed)}\n${monthsOf(id).length?'شهر الاستلام: '+monthsOf(id).map(fmtM).join('، '):''}`)}">إرسال السجل له</a></div>`:''}
+ ${m.phone?`<div class="actions" style="justify-content:flex-start;margin-top:10px">${shareButton(`سجل ${m.name} في جمعية «${S.name}»\nدفع: ${money(paid)}\nعليه الحين: ${money(owed)}\n${monthsOf(id).length?'شهر الاستلام: '+monthsOf(id).map(fmtM).join('، '):''}`,'إرسال السجل له','wa sm',m.name)}</div>`:''}
  <div class="list" style="margin-top:8px">${rows||'<div class="empty">رتّب الجدول أول</div>'}</div>`);
 }
 function showEdit(id){
@@ -1039,7 +1064,7 @@ function showEdit(id){
  sheet(`<div class="row between"><h2 style="margin:0">${esc(m.name)}</h2><button class="btn icon" data-act="close" aria-label="إغلاق">✕</button></div>
  <label for="eName">الاسم</label><input id="eName" value="${esc(m.name)}"><label for="ePhone">رقم الواتساب</label><input id="ePhone" inputmode="tel" value="${esc(m.phone||'')}">
  <div class="card" style="margin-top:14px"><div class="row between"><div><b>الشروط والأحكام</b><div class="mute">${m.agreed?`وقّع ${fmtD(parseIso(m.agreed))}${m.sig?' · توقيع إلكتروني':''}`:'ما وقّع للحين'}</div></div>${m.sig?`<img src="${m.sig}" alt="توقيع ${esc(m.name)}" style="height:40px;max-width:110px;object-fit:contain">`:''}</div>
- <div class="actions" style="justify-content:flex-start;margin-top:10px">${m.agreed?`<button class="btn sm" data-act="pdf" data-kind="terms" data-id="${id}">ملف الشروط PDF</button><button class="btn sec sm" data-act="signterms" data-id="${id}">إعادة التوقيع</button><button class="btn icon sm" data-act="unagree" data-id="${id}">إلغاء التوقيع</button>`:`<button class="btn sm" data-act="signterms" data-id="${id}">توقيع العضو ✍</button>${m.phone?`<a class="btn wa sm" target="_blank" href="${waLink(m,termsText(m))}">إرسال الشروط نص</a>`:''}`}</div></div>
+ <div class="actions" style="justify-content:flex-start;margin-top:10px">${m.agreed?`<button class="btn sm" data-act="pdf" data-kind="terms" data-id="${id}">ملف الشروط PDF</button><button class="btn sec sm" data-act="signterms" data-id="${id}">إعادة التوقيع</button><button class="btn icon sm" data-act="unagree" data-id="${id}">إلغاء التوقيع</button>`:`<button class="btn sm" data-act="signterms" data-id="${id}">توقيع العضو ✍</button>${m.phone?shareButton(termsText(m),'إرسال الشروط نص','wa sm',m.name):''}`}</div></div>
  <div class="card" style="margin-top:10px"><h2>الشروط المرسلة للعضو</h2><div class="mute">الإصدار الحالي ${termsVersion()} · ${agreedCurrent(m)?'معتمد':m.agreed?'توقيع سابق - يتطلب اعتماد الإصدار الجديد':'بانتظار التوقيع'}</div>${m.termsRequest?`<div class="mute">النسخة المجهزة: ${m.termsRequest.version} · ${m.termsRequest.sentAt?'سُجّل الإرسال '+esc(sentLabel(m.termsRequest.sentAt)):'لم يُسجل الإرسال'}</div>`:''}
  <div class="actions"><button class="btn" data-act="remoteprepare" data-id="${id}">إرسال النص + رابط التوقيع</button>${m.remoteInvite?`<span class="mute">حالة الرابط: ${esc(({prepared:'قيد التجهيز',published:'بانتظار التوقيع',received:'توقيع وصل للمراجعة',accepted:'معتمد',expired:'منتهي',revoked:'ملغى',invalid:'رد غير مطابق'})[m.remoteInvite.status]||'غير معروف')}</span>${['prepared','published'].includes(m.remoteInvite.status)?`<button class="btn sec sm" data-act="remotepull" data-id="${id}">جلب التوقيع</button><button class="btn icon sm" data-act="remoterevoke" data-id="${id}">إلغاء الرابط</button>`:''}${m.remoteInvite.status==='received'?`<button class="btn sec sm" data-act="remotereview" data-id="${id}">مراجعة التوقيع المستلم</button>`:''}`:''}</div><div class="actions"><button class="btn icon sm" data-act="termsrequest" data-id="${id}">تجهيز النص يدوياً</button>${m.termsRequest?`<button class="btn sec sm" data-act="termstext" data-id="${id}">فتح النص</button><button class="btn icon sm" data-act="termsmarksent" data-id="${id}">تسجيل وقت الإرسال</button><button class="btn sec sm" data-act="termsreturn" data-id="${id}">استلام الملف الموقّع</button>`:''}${m.termsSignedProof?`<button class="btn icon sm" data-act="termsdownload" data-id="${id}">تنزيل الملف الموقّع</button>`:''}</div>${m.termsReceivedAt?`<div class="mute">تاريخ الاستلام: ${esc(sentLabel(m.termsReceivedAt))}</div>`:''}</div>
   <div class="actions" style="margin-top:6px;justify-content:space-between"><button class="btn red" data-act="quit" data-id="${id}" ${got?'disabled':''}>انسحاب</button><button class="btn" data-act="saveedit" data-id="${id}">حفظ</button></div>
@@ -1057,10 +1082,11 @@ const writeActs=new Set(['confirmpay','unpay','wa','tplsave','tplreset','bulkadd
 document.addEventListener('click',e=>{
  const t=e.target.closest('[data-tab],[data-act]');if(!t||t.disabled)return;
  const a=t.dataset.act;
- if(writeActs.has(a))writing(()=>{if(t.isConnected)dispatch(t)});
- else dispatch(t)
+ if((vaultEnabled&&!vaultKey||document.body.classList.contains('locked'))&&!['vaultunlock','pk','pkdel','pkbio','pkforgot'].includes(a))return;
+ if(writeActs.has(a))return writing(async()=>{if(t.isConnected)return dispatch(t)});
+ else return dispatch(t).catch(e=>toast(e.message||'تعذر الإجراء'))
 });
-function dispatch(t){
+async function dispatch(t){
  if(t.dataset.tab){tab=t.dataset.tab;if(tab==='pay')payIdx=null;render();scrollTo(0,0);return}
  const a=t.dataset.act,id=t.dataset.id,i=+t.dataset.i;
  switch(a){
@@ -1075,38 +1101,38 @@ function dispatch(t){
     if(!m||!Number.isInteger(i)||i<0||i>=S.months.length||!validDay(d)||(!old&&(!completeStructure()||hasOutEvidence(i))))throw Error('لا يمكن تسجيل الدفعة قبل اكتمال الجدول');
     const evidence=takeProof(old||{});
     (S.payments[i]=S.payments[i]||{})[id]=old?{...old,date:d,method:payMethod,...evidence}:{date:d,no:S.seq++,amount:due(m),method:payMethod,...evidence};
-   S.lastMethod=payMethod;save();render();if(old){toast('تم التعديل ✓');showReceipt(id,i)}else showPaid(id,i);return}
+   S.lastMethod=payMethod;if(vaultEnabled)await save();else save();render();if(old){toast('تم التعديل ✓');showReceipt(id,i)}else showPaid(id,i);return}
   case 'unpay':{if(!rec(i,id)||hasOutEvidence(i))throw Error('لا يمكن إلغاء دفعة بعد توقيع التسليم');if(!confirm('إلغاء الدفعة مع حفظها في سجل الإلغاءات؟'))return;archive('pay',i,id,rec(i,id));delete S.payments[i][id];close();toast('انلغت الدفعة');break}
-  case 'wa':{markReminded(i,id);const again=curSheet==='remind';setTimeout(()=>{render();if(again&&$('#modal').classList.contains('open'))showRemind(i)},700);return}
+  case 'wa':{if(!confirm('هل أرسلت النص للعضو فعلاً؟'))return;if(vaultEnabled)await markReminded(i,id);else markReminded(i,id);const again=curSheet==='remind';setTimeout(()=>{render();if(again&&$('#modal').classList.contains('open'))showRemind(i)},700);return}
   case 'remind':showRemind(i);return;
   case 'gotpl':showTpl();return;
-  case 'tplsave':for(const k in TPL){const v=$('#t_'+k).value.trim();if(v&&v!==TPL[k][1])S.tpl[k]=v;else delete S.tpl[k]}save();close();toast('انحفظت الرسائل ✓');return;
-  case 'tplreset':S.tpl={};save();showTpl();toast('رجعت للنص الأصلي');return;
+  case 'tplsave':for(const k in TPL){const v=$('#t_'+k).value.trim();if(v&&v!==TPL[k][1])S.tpl[k]=v;else delete S.tpl[k]}if(vaultEnabled)await save();else save();close();toast('انحفظت الرسائل ✓');return;
+  case 'tplreset':S.tpl={};if(vaultEnabled)await save();else save();showTpl();toast('رجعت للنص الأصلي');return;
   case 'addsheet':showAdd();return;
   case 'ns+':case 'ns-':newShares=Math.min(20,Math.max(0.5,newShares+(a==='ns+'?0.5:-0.5)));$('#nsTxt').textContent=`${shareTxt(newShares)} · ${money(newShares*S.amount)}`;return;
   case 'bulk':showBulk();return;
-  case 'bulkadd':{if(lockedStructure())return;const L=parseBulk($('#bulkT').value);if(!L.length){$('#bulkT').focus();return}L.forEach(x=>addMember(x.name,x.phone,x.shares));syncMonths();save();render();close();toast(`انضاف ${L.length} ${L.length>2&&L.length<11?'أعضاء':'عضو'} ✓`);return}
+  case 'bulkadd':{if(lockedStructure())return;const L=parseBulk($('#bulkT').value);if(!L.length){$('#bulkT').focus();return}L.forEach(x=>addMember(x.name,x.phone,x.shares));syncMonths();if(vaultEnabled)await save();else save();render();close();toast(`انضاف ${L.length} ${L.length>2&&L.length<11?'أعضاء':'عضو'} ✓`);return}
   case 'pickc':(async()=>{try{const L=await navigator.contacts.select(['name','tel'],{multiple:true});if(!L.length)return;if(L.length===1){$('#mName').value=(L[0].name||[''])[0];$('#mPhone').value=(L[0].tel||[''])[0];return}showBulk();$('#bulkT').value=L.map(c=>`${(c.name||[''])[0]} ${(c.tel||[''])[0]||''}`.trim()).join('\n');bulkPreview()}catch(_){}})();return;
   case 'pf':payFilter=t.dataset.v;break;
-  case 'schedapprove':{if(!completeStructure()||!S.manager.trim()){toast('أكمل الأسهم وسجّل اسم مسؤول الجمعية في الإعدادات أولاً');return}if(!confirm('هل تعتمد ترتيب الاستلام والمبالغ والمواعيد الحالية؟'))return;S.scheduleApproval={key:scheduleKey(),by:S.manager.trim(),at:new Date().toISOString()};save();render();toast('تم اعتماد الجدول');return}
-   case 'schedreopen':{if(hasFinancial()||!scheduleApproved())return;if(!confirm('إعادة فتح الجدول للتعديل وإلغاء الاعتماد الحالي؟'))return;S.scheduleApproval=null;S.schedSent=false;save();render();toast('أعيد فتح الجدول');return}
-   case 'schedsent':S.schedSent=true;save();setTimeout(render,700);return;
+  case 'schedapprove':{if(!completeStructure()||!S.manager.trim()){toast('أكمل الأسهم وسجّل اسم مسؤول الجمعية في الإعدادات أولاً');return}if(!confirm('هل تعتمد ترتيب الاستلام والمبالغ والمواعيد الحالية؟'))return;S.scheduleApproval={key:scheduleKey(),by:S.manager.trim(),at:new Date().toISOString()};if(vaultEnabled)await save();else save();render();toast('تم اعتماد الجدول');return}
+   case 'schedreopen':{if(hasFinancial()||!scheduleApproved())return;if(!confirm('إعادة فتح الجدول للتعديل وإلغاء الاعتماد الحالي؟'))return;S.scheduleApproval=null;S.schedSent=false;if(vaultEnabled)await save();else save();render();toast('أعيد فتح الجدول');return}
+   case 'schedsent':if(!confirm('هل أرسلت الجدول فعلاً؟'))return;S.schedSent=true;if(vaultEnabled)await save();else save();setTimeout(render,700);return;
   case 'out':if(S.paidOut[i]){showOutDone(i);return}if(!canPayout(i)){toast('لا يمكن التسليم قبل اكتمال التحصيل واعتماد الجدول');return}{const k=recips(i).findIndex(r=>!outRec(i,r));if(k<0){toast('راجع حالة التسليم السابقة؛ جميع التواقيع موجودة لكن لم يتم الاعتماد');return}showPayout(i,k);return;}
   case 'saveout':{const k=+t.dataset.k,rid=recips(i)[k];if(!canPayout(i)||!rid||S.paidOut[i]||outRec(i,rid))throw Error('تعذر التسليم: راجع الدفعات والجدول');const sg=padData();if(!sg)return;
     const evidence=takeProof(),method=$('#outMethod')?.value||'تحويل';S.outSeq=S.outSeq||1;
     (S.outSig[i]=S.outSig[i]||{})[rid]={sig:sg,date:iso(new Date()),amount:outAmt(i),no:'T-'+S.outSeq++,method,...evidence};
-    const next=recips(i).findIndex(r=>!outRec(i,r));if(next>=0){save();showPayout(i,next);return}S.paidOut[i]=true;save();render();showOutDone(i);return}
+    const next=recips(i).findIndex(r=>!outRec(i,r));if(next>=0){if(vaultEnabled)await save();else save();showPayout(i,next);return}S.paidOut[i]=true;if(vaultEnabled)await save();else save();render();showOutDone(i);return}
    case 'evidence':showEvidence(t.dataset.kind,i,id);return;
    case 'proofdownload':downloadProof(receiptRecord(t.dataset.kind,i,id));return;
-   case 'proofsave':{const kind=t.dataset.kind,r=receiptRecord(kind,i,id);if(!r)throw Error('الإيصال غير موجود');Object.assign(r,takeProof(r));save();if(kind==='pay')showReceipt(id,i);else showOutDone(i);toast('تم حفظ الإثبات');return}
+   case 'proofsave':{const kind=t.dataset.kind,r=receiptRecord(kind,i,id);if(!r)throw Error('الإيصال غير موجود');Object.assign(r,takeProof(r));if(vaultEnabled)await save();else save();if(kind==='pay')showReceipt(id,i);else showOutDone(i);toast('تم حفظ الإثبات');return}
   case 'unout':{if(!confirm('إلغاء التسليم مع حفظ جميع الإيصالات والتواقيع في سجل الإلغاءات؟'))return;archive('out',i,'',{paidOut:S.paidOut[i],records:S.outSig[i]||{}});S.paidOut[i]=false;delete S.outSig[i];close();break}
   case 'pdf':makeDoc(t.dataset.kind,id,i);return;
   case 'sharepdf':sharePdf();return;
   case 'dlpdf':dlPdf();return;
   case 'padclear':{const c=$('#pad');if(c){c.getContext('2d').clearRect(0,0,c.width,c.height);c.dirty=false}return}
-  case 'signterms':{const m=mem(id);if($('#eName')){m.name=$('#eName').value.trim()||m.name;m.phone=$('#ePhone').value.trim();save()}showSignTerms(id);return}
-  case 'savesig':{const sg=padData();if(!sg)return;const m=mem(id);keepAgreement(m);m.sig=sg;m.agreed=iso(new Date());m.agreementVersion=termsVersion();m.agreementSnapshot=termsSnapshot(m);delete m.termsSignedProof;delete m.termsReceivedAt;save();render();makeDoc('terms',id);return}
-  case 'unagree':{const m=mem(id);keepAgreement(m);m.agreed='';m.sig='';delete m.termsSignedProof;delete m.termsReceivedAt;delete m.agreementSnapshot;delete m.agreementVersion;save();render();showEdit(id);return}
+  case 'signterms':{const m=mem(id);if($('#eName')){m.name=$('#eName').value.trim()||m.name;m.phone=$('#ePhone').value.trim();if(vaultEnabled)await save();else save()}showSignTerms(id);return}
+  case 'savesig':{const sg=padData();if(!sg)return;const m=mem(id);keepAgreement(m);m.sig=sg;m.agreed=iso(new Date());m.agreementVersion=termsVersion();m.agreementSnapshot=termsSnapshot(m);delete m.termsSignedProof;delete m.termsReceivedAt;if(vaultEnabled)await save();else save();render();makeDoc('terms',id);return}
+  case 'unagree':{const m=mem(id);keepAgreement(m);m.agreed='';m.sig='';delete m.termsSignedProof;delete m.termsReceivedAt;delete m.agreementSnapshot;delete m.agreementVersion;if(vaultEnabled)await save();else save();render();showEdit(id);return}
   case 'mgrsig':showMgrSig();return;
   case 'savemgr':{const sg=padData();if(!sg)return;S.mgrSig=sg;close();break}
   case 'rcpt':showReceipt(id,i);return;
@@ -1122,31 +1148,39 @@ function dispatch(t){
    case 'remotereview':showRemoteReview(id);return;
    case 'remoterevoke':remoteRevoke(id);return;
    case 'termstext':showTermsText(id);return;
+   case 'vaultsetup':showVaultSetup();return;
+   case 'vaultactivate':{const p=$('#vaultPass'),c=$('#vaultConfirm'),a=p.value,b=c.value;p.value=c.value='';await activateVault(a,b);return}
+   case 'vaultunlock':{const f=$('#vaultUnlockPass'),p=f.value;f.value='';await unlockVault(p);return}
+   case 'vaultlock':vaultLock();return;
+   case 'vaultrestore':{const f=$('#backupPass'),p=f.value;f.value='';await restoreEncrypted(p);return}
+   case 'sharetext':showShareText(t);return;
+   case 'nativeshare':nativeShareText();return;
+   case 'copyinvitecode':{const q=mem(id)?.remoteInvite;if(!q?.challenge)return;if(!confirm('انسخ الرمز فقط لقناة موثوقة منفصلة. لا تلصقه مع الرابط ولا ترسله لشخص غير العضو.'))return;if(!navigator.clipboard?.writeText){toast('استخدم متصفحاً يدعم النسخ الآمن');return}await navigator.clipboard.writeText(q.key);toast('تم نسخ رمز التوقيع المنفصل');return}
    case 'copyremote':{const f=$('#remoteText');if(!f)return;if(navigator.clipboard?.writeText)navigator.clipboard.writeText(f.value).then(()=>toast('تم النسخ')).catch(()=>{f.select();toast('حدد النص وانسخه')});else{f.select();toast('حدد النص وانسخه')}return}
-   case 'remotemarksent':{const m=mem(id);if(!m?.remoteInvite||!confirm('هل أرسلت النص والرابط للعضو فعلاً؟'))return;m.remoteInvite.sentAt=new Date().toISOString();save();showRemoteShare(id);toast('تم تسجيل وقت الإرسال');return}
-   case 'remoteaccept':{const m=mem(id),q=m?.remoteInvite;if(!q||q.status!=='received'||!q.returned||!$('#remoteVerified')?.checked)throw Error('راجع هوية العضو والتوقيع أولاً');keepAgreement(m);m.sig=q.returned.signature;m.agreed=iso(new Date(q.returned.signedAt));m.agreementVersion=q.snapshot.version;m.agreementSnapshot=q.snapshot;m.termsReceivedAt=q.returned.signedAt;delete m.termsSignedProof;q.status='accepted';q.acceptedAt=new Date().toISOString();save();render();showEdit(id);toast('تم اعتماد التوقيع وحفظه');return}
+   case 'remotemarksent':{const m=mem(id);if(!m?.remoteInvite||!confirm('هل أرسلت النص والرابط للعضو فعلاً؟'))return;m.remoteInvite.sentAt=new Date().toISOString();if(vaultEnabled)await save();else save();showRemoteShare(id);toast('تم تسجيل وقت الإرسال');return}
+   case 'remoteaccept':{const m=mem(id),q=m?.remoteInvite;if(!q||q.status!=='received'||!q.returned||!$('#remoteVerified')?.checked)throw Error('راجع هوية العضو والتوقيع أولاً');keepAgreement(m);m.sig=q.returned.signature;m.agreed=iso(new Date(q.returned.signedAt));m.agreementVersion=q.snapshot.version;m.agreementSnapshot=q.snapshot;m.termsReceivedAt=q.returned.signedAt;delete m.termsSignedProof;q.status='accepted';q.acceptedAt=new Date().toISOString();if(vaultEnabled)await save();else save();render();showEdit(id);toast('تم اعتماد التوقيع وحفظه');return}
    case 'termssave':{const L=termsSections().slice(1).map((_,j)=>[$('#termsHead'+j).value.trim(),$('#termsBody'+j).value.split(/\n+/).map(x=>x.trim()).filter(Boolean)]);
     if(L.some(([h,l])=>!h||!l.length||h.length>120||l.some(v=>v.length>1500)))throw Error('يجب كتابة عنوان ونص لكل بند');
     if(JSON.stringify(L)===JSON.stringify(termsSections().slice(1))){close();return}
     if(!confirm('حفظ إصدار جديد؟ ستحتاج التواقيع السابقة إلى إعادة اعتماد.'))return;
     for(const m of S.members)if(m.agreed&&!m.agreementSnapshot){m.agreementSnapshot={...termsSnapshot(m),legacy:true};m.agreementVersion=termsVersion()}
-    S.customTerms=L;S.termsVersion=termsVersion()+1;save();render();close();toast('تم حفظ إصدار جديد من الشروط');return}
+    S.customTerms=L;S.termsVersion=termsVersion()+1;if(vaultEnabled)await save();else save();render();close();toast('تم حفظ إصدار جديد من الشروط');return}
    case 'termsrequest':{const m=mem(id);if(!m)return;
     const next=termsSnapshot(m),same=m.termsRequest&&JSON.stringify({...m.termsRequest.snapshot,capturedAt:null})===JSON.stringify({...next,capturedAt:null});
     if(m.termsRequest&&!same&&!confirm('استبدال نسخة الإرسال القديمة؟ سيتم حفظها في سجل الطلبات.'))return;
     if(m.termsRequest&&!same)(m.termsRequests=m.termsRequests||[]).push(m.termsRequest);
     if(!same)m.termsRequest={version:termsVersion(),snapshot:next,preparedAt:new Date().toISOString()};
-    save();showTermsText(id);return}
-   case 'termsmarksent':{const m=mem(id);if(!m?.termsRequest)return;if(!confirm('هل أرسلت الملف للعضو فعلاً؟'))return;m.termsRequest.sentAt=new Date().toISOString();save();showEdit(id);return}
+    if(vaultEnabled)await save();else save();showTermsText(id);return}
+   case 'termsmarksent':{const m=mem(id);if(!m?.termsRequest)return;if(!confirm('هل أرسلت الملف للعضو فعلاً؟'))return;m.termsRequest.sentAt=new Date().toISOString();if(vaultEnabled)await save();else save();showEdit(id);return}
    case 'termsreturn':showTermsReturn(id);return;
    case 'termsaccept':{const m=mem(id),q=m?.termsRequest;if(!q||proofBusy||proofInvalid||!proofDraft||!validateProof(proofDraft)||!$('#termsVerified')?.checked)throw Error('اختر الملف الموقّع وراجع بياناته ثم أكد المراجعة.');
-    keepAgreement(m);m.sig='';m.agreed=iso(new Date());m.agreementVersion=q.version;m.agreementSnapshot=q.snapshot;m.termsSignedProof=proofDraft;m.termsReceivedAt=new Date().toISOString();save();render();showEdit(id);toast('تم حفظ النسخة الموقعة');return}
+    keepAgreement(m);m.sig='';m.agreed=iso(new Date());m.agreementVersion=q.version;m.agreementSnapshot=q.snapshot;m.termsSignedProof=proofDraft;m.termsReceivedAt=new Date().toISOString();if(vaultEnabled)await save();else save();render();showEdit(id);toast('تم حفظ النسخة الموقعة');return}
    case 'termsdownload':{const m=mem(id);if(m?.termsSignedProof)downloadProof({proof:m.termsSignedProof});return}
   case 'print':try{print()}catch(_){}return;
   case 'close':close();return;
   case 'up':case 'down':{const j=a==='up'?i-1:i+1;if(scheduleApproved()||j<0||j>=S.months.length||hasOutEvidence(i)||hasOutEvidence(j))return;[S.months[i],S.months[j]]=[S.months[j],S.months[i]];break}
   case 'add':{if(lockedStructure())return;const n=$('#mName').value.trim();if(!n){$('#mName').focus();return}
-   addMember(n,$('#mPhone').value.trim(),newShares);syncMonths();save();render();
+   addMember(n,$('#mPhone').value.trim(),newShares);syncMonths();if(vaultEnabled)await save();else save();render();
    if(t.dataset.more){showAdd();toast(`انضاف ${n} ✓`)}else{close();toast(`انضاف ${n} ✓`)}return}
   case 'sh+':if(lockedStructure())return;mem(id).shares+=0.5;syncMonths();break;
   case 'sh-':{if(lockedStructure())return;const m=mem(id);if(m.shares>0.5&&!hasReceived(id)){m.shares-=0.5;syncMonths()}break}
@@ -1159,25 +1193,54 @@ function dispatch(t){
   case 'del':if(lockedStructure()||started())return;if(['prepared','published','received'].includes(mem(id)?.remoteInvite?.status)){toast('ألغ أو راجع رابط التوقيع النشط أولاً');return}(S.memberArchive=S.memberArchive||[]).push({member:JSON.parse(JSON.stringify(mem(id))),at:new Date().toISOString()});S.members=S.members.filter(m=>m.id!==id);for(const k in S.payments)delete S.payments[k][id];syncMonths();close();break;
   case 'saveset':{const amount=+$('#sAmt').value,day=+$('#sDay').value,payDay=+$('#sPay').value,start=$('#sStart').value;
     if(!hasFinancial()&&!scheduleApproved()){if(!finiteMoney(amount)||amount<1||cents(amount)%2!==0||!Number.isInteger(day)||day<1||day>27||!Number.isInteger(payDay)||payDay<=day||payDay>28||!validMonth(start))throw Error('تحقق من قيمة السهم والمواعيد؛ يجب أن يقبل المبلغ القسمة على نصف سهم بالفلس.');Object.assign(S,{amount,day,payDay,start})}
-    S.name=$('#sName').value.trim()||'جمعيتي';S.manager=$('#sMgr').value.trim();S.target=Math.max(0,Math.round(+$('#sTarget').value||0));save();render();toast('تم الحفظ ✓');return}
+    S.name=$('#sName').value.trim()||'جمعيتي';S.manager=$('#sMgr').value.trim();S.target=Math.max(0,Math.round(+$('#sTarget').value||0));if(vaultEnabled)await save();else save();render();toast('تم الحفظ ✓');return}
   case 'importpick':$('#imp').click();return;
-  case 'export':{const b=new Blob([(storageBlocked&&baseRaw!==null?baseRaw:JSON.stringify(S,null,1))],{type:'application/json'});const u=URL.createObjectURL(b);const l=document.createElement('a');l.href=u;l.download=`jamiya-${iso(new Date())}.json`;document.body.appendChild(l);l.click();l.remove();setTimeout(()=>URL.revokeObjectURL(u),2000);return}
+  case 'export':{if(!vaultEnabled||!vaultKey){showVaultSetup();return}const b=new Blob([baseRaw],{type:'application/json'});const u=URL.createObjectURL(b);const l=document.createElement('a');l.href=u;l.download=`jamiya-encrypted-${iso(new Date())}.json`;document.body.appendChild(l);l.click();l.remove();setTimeout(()=>URL.revokeObjectURL(u),2000);return}
   case 'reset':confirmSheet('بينمسح كل الأعضاء والدفعات والجدول. خذ نسخة احتياطية أول.','doreset');return;
   case 'doreset':S=blank();close();break;
   default:return;
  }
- save();render();
+ if(vaultEnabled)await save();else save();render();
 }
 document.addEventListener('change',e=>{
  const input=e.target;if(input.id==='proofFile'){readProof(input);return}if(input.id==='deliveryBrand'){readBrand(input);return}
  if(input.id!=='imp'||!input.files[0])return;
- if(input.files[0].size>12*LIMIT){okSheet('ملف النسخة كبير جداً؛ لم تتغير البيانات');return}
+ if(input.files[0].size>18*LIMIT){okSheet('ملف النسخة كبير جداً؛ لم تتغير البيانات');return}
  const fr=new FileReader();fr.onerror=()=>okSheet('تعذر قراءة النسخة');
- fr.onload=()=>{let imported;try{imported=normalizeData(JSON.parse(fr.result))}catch(_){okSheet('الملف مو صحيح — لم تتغير البيانات');return}
+ fr.onload=async()=>{let imported;try{const raw=JSON.parse(fr.result);if(isVault(raw)){await importEncrypted(raw);return}imported=normalizeData(raw)}catch(_){okSheet('الملف مو صحيح — لم تتغير البيانات');return}
   if((storageBlocked||S.members.length||hasFinancial())&&!confirm('هل لديك نسخة احتياطية من البيانات الحالية؟ الاسترجاع يستبدلها.'))return;
-  writing(()=>{S=imported;if(!hasFinancial())syncMonths();const oldIdx=payIdx;try{payIdx=null;vHome();vPay();vSched();vMem();vSet()}finally{payIdx=oldIdx}save();storageBlocked=false;storageError='';render();okSheet('تم الاسترجاع ✓')},{recover:true})
+  writing(async()=>{S=imported;if(!hasFinancial())syncMonths();const oldIdx=payIdx;try{payIdx=null;vHome();vPay();vSched();vMem();vSet()}finally{payIdx=oldIdx}if(vaultEnabled)await save();else save();storageBlocked=false;storageError='';render();okSheet('تم الاسترجاع ✓')},{recover:true})
  };fr.readAsText(input.files[0]);
 });
+function vaultCard(){return `<div class="card"><h2>خزنة البيانات</h2><div class="mute">${vaultEnabled?'التخزين والنسخة الاحتياطية مشفران.':'التخزين القديم غير مشفر. فعّل الخزنة قبل استخدام بيانات حقيقية.'}</div><button class="btn sec" data-act="${vaultEnabled?'vaultlock':'vaultsetup'}">${vaultEnabled?'قفل الخزنة الآن':'تفعيل التشفير'}</button></div>`}
+function showVaultSetup(){if(vaultEnabled)return;sheet(`<h2>تشفير بيانات جمعيتي</h2><p class="mute">اختر عبارة مرور طويلة لا تقل عن 12 حرفاً. لن نستطيع استرجاعها إن نسيتها. سيتم استبدال التخزين المحلي بنسخة مشفرة بعد التأكد من سلامتها، ولن تتغير سجلاتك.</p><label for="vaultPass">عبارة المرور</label><input id="vaultPass" type="password" autocomplete="new-password"><label for="vaultConfirm">تأكيد عبارة المرور</label><input id="vaultConfirm" type="password" autocomplete="new-password"><div class="actions"><button class="btn" data-act="vaultactivate">تشفير وحفظ</button><button class="btn icon" data-act="close">إلغاء</button></div>`)}
+async function activateVault(password,confirmation){
+ if(vaultEnabled||vaultBusy||storageBlocked||!strongVaultPassword(password)||password!==confirmation)throw Error('تحقق من عبارة المرور وتأكيدها (12 حرفاً على الأقل)');
+ if(!navigator.locks?.request)throw Error('قفل الحفظ الآمن غير متاح');
+ vaultBusy=true;try{return await navigator.locks.request('jamiya-data-write',{mode:'exclusive'},async()=>{
+  const previous=baseRaw,epoch=vaultEpoch;if(localStorage.getItem(KEY)!==previous||vaultEnabled)throw Error('تغيرت البيانات؛ أعد فتح التطبيق');
+  const data=normalizeData(JSON.parse(JSON.stringify(S))),salt=rand64(16),key=await deriveVault(password,salt),envelope=await sealVault(data,key,salt),verified=await openVault(envelope,key);
+  if(JSON.stringify(verified)!==JSON.stringify(data))throw Error('تعذر التحقق من سلامة البيانات');
+  if(epoch!==vaultEpoch||localStorage.getItem(KEY)!==previous||document.body.classList.contains('locked')||document.body.classList.contains('cover'))throw Error('أُغلق التطبيق أو تغيّرت البيانات');
+  const raw=JSON.stringify(envelope);localStorage.setItem(KEY,raw);baseRaw=raw;vaultEnabled=true;vaultKey=key;vaultSalt=salt;S=verified;vaultEpoch++;touchVault();close();render();toast('تم تشفير البيانات؛ نزّل نسخة احتياطية مشفرة الآن')
+ })}finally{vaultBusy=false}
+}
+function showVaultUnlock(){document.body.classList.add('locked');const box=$('#lockBox');if(box)box.innerHTML='<label for="vaultUnlockPass">عبارة مرور الخزنة</label><input id="vaultUnlockPass" type="password" autocomplete="current-password"><p class="sub">لا تُخزن عبارة المرور. إذا نسيتها لا يمكن فتح النسخة المشفرة.</p><button class="btn" data-act="vaultunlock">فتح الخزنة</button>';}
+function vaultLock(){if(!vaultEnabled)return;vaultEpoch++;vaultKey=null;vaultSalt='';clearTimeout(vaultTimer);signingSession=null;stopRemotePolling();S=blank();PDF=null;resetProof();pendingVaultImport=null;close();$('#sheet').innerHTML='';$('#view').innerHTML='';$('#title').textContent='جمعيتي';$('#sub').textContent='';showVaultUnlock()}
+function touchVault(){if(!vaultEnabled||!vaultKey)return;clearTimeout(vaultTimer);vaultTimer=setTimeout(vaultLock,120000)}
+async function unlockVault(password){
+ if(vaultBusy)return;vaultBusy=true;try{const prior=localStorage.getItem(KEY),epoch=vaultEpoch,env=vaultMeta(JSON.parse(prior)),key=await deriveVault(password,env.salt),data=await openVault(env,key);
+  if(epoch!==vaultEpoch||document.hidden||localStorage.getItem(KEY)!==prior)throw Error('تغيرت الخزنة');
+  baseRaw=prior;S=data;vaultSalt=env.salt;vaultKey=key;storageBlocked=false;storageError='';document.body.classList.remove('locked','cover');$('#lockBox').innerHTML='';touchVault();render()
+ }catch(_){toast('عبارة المرور غير صحيحة أو الملف تالف؛ لم تتغير البيانات')}finally{vaultBusy=false}
+}
+let pendingVaultImport=null;
+async function importEncrypted(raw){vaultMeta(raw);pendingVaultImport=raw;sheet('<h2>استرجاع نسخة مشفرة</h2><label for="backupPass">عبارة مرور النسخة</label><input id="backupPass" type="password" autocomplete="off"><p class="mute">ستتم مراجعة النسخة قبل استبدال البيانات. احتفظ بنسخة من البيانات الحالية.</p><button class="btn" data-act="vaultrestore">تحقق واسترجع</button><button class="btn icon" data-act="close">إلغاء</button>')}
+async function restoreEncrypted(password){const env=pendingVaultImport;if(!env||vaultBusy)return;vaultBusy=true;try{const key=await deriveVault(password,env.salt),data=await openVault(env,key);if(!confirm('هل احتفظت بنسخة من بياناتك الحالية؟ استرجاع النسخة يستبدلها.'))return;
+ await writing(async()=>{if(vaultEnabled){S=data;await save()}else{const raw=JSON.stringify(env);localStorage.setItem(KEY,raw);baseRaw=raw;S=data;vaultEnabled=true;vaultKey=key;vaultSalt=env.salt;vaultEpoch++;touchVault()}storageBlocked=false;storageError='';pendingVaultImport=null;close();render();toast('تم استرجاع النسخة المشفرة')},{recover:true})
+ }catch(_){toast('تعذر فتح النسخة؛ لم تتغير السجلات')}finally{vaultBusy=false}}
+document.addEventListener('pointerdown',touchVault);document.addEventListener('keydown',touchVault);
+
 /* ===== قفل التطبيق: رمز دخول + Face ID ===== */
 const LKEY='jamiya-lock',RELOCK=2*60*1000;
 let LK=null;try{LK=JSON.parse(localStorage.getItem(LKEY)||'null')}catch(_){}
@@ -1223,14 +1286,14 @@ async function pinDone(){
  else if(PIN.mode==='off'){LK=null;saveLK();close();render();toast('انلغى القفل 🔓')}
  else if(PIN.mode==='change'){PIN.mode='set1';pinUI('الرمز الجديد','اختر رمز من 4 أرقام')}
 }
-function lockNow(){if(!LK?.h)return;signingSession=null;stopRemotePolling();document.body.classList.remove('cover');document.body.classList.add('locked');close();PIN={...PIN,buf:'',mode:'unlock',el:$('#lockBox')};pinUI('','أدخل رمز الدخول');}
-function unlock(){document.body.classList.remove('locked','cover');PIN.el=null;lastSeen=Date.now()}
-async function tryBio(){if(!LK?.cred)return;if(await bioCheck())unlock();}
+function lockNow(){if(vaultEnabled){vaultLock();return}if(!LK?.h)return;signingSession=null;stopRemotePolling();document.body.classList.remove('cover');document.body.classList.add('locked');close();PIN={...PIN,buf:'',mode:'unlock',el:$('#lockBox')};pinUI('','أدخل رمز الدخول');}
+function unlock(){if(vaultEnabled)return;document.body.classList.remove('locked','cover');PIN.el=null;lastSeen=Date.now()}
+async function tryBio(){if(vaultEnabled||!LK?.cred)return;if(await bioCheck())unlock();}
 function pinSheet(mode,title,sub){PIN={...PIN,buf:'',mode,first:''};sheet(`<div class="row between"><h2 style="margin:0">قفل التطبيق</h2><button class="btn icon" data-act="close" aria-label="إغلاق">✕</button></div><div class="pinbox" id="pinSheet"></div>`);PIN.el=$('#pinSheet');pinUI(title,sub)}
 let lastSeen=Date.now(),hiddenAt=0;
 document.addEventListener('visibilitychange',()=>{
- if(!LK?.h)return;
- if(document.hidden){hiddenAt=Date.now();if(!document.body.classList.contains('locked'))document.body.classList.add('cover')}
+ if(!LK?.h&&!vaultEnabled)return;
+ if(document.hidden){hiddenAt=Date.now();if(vaultEnabled&&vaultKey){vaultLock();return}if(!document.body.classList.contains('locked'))document.body.classList.add('cover')}
  else{if(hiddenAt&&Date.now()-hiddenAt>RELOCK)lockNow();else document.body.classList.remove('cover')}
 });
 function lockCard(){
@@ -1252,9 +1315,9 @@ document.addEventListener('click',async e=>{
 });
 document.addEventListener('keydown',e=>{if(!PIN.el||!document.contains(PIN.el))return;if(/^\d$/.test(e.key)&&PIN.buf.length<4){PIN.buf+=e.key;dotsOnly();if(PIN.buf.length===4)setTimeout(pinDone,120)}else if(e.key==='Backspace'){PIN.buf=PIN.buf.slice(0,-1);dotsOnly()}});
 
-if(!storageBlocked&&!hasFinancial())syncMonths();render();
+if(vaultEnabled){showVaultUnlock()}else{if(!storageBlocked&&!hasFinancial())syncMonths();render();
 if(baseRaw===null&&!storageBlocked&&!LK?.h)writing(()=>save());
-if(LK?.h){lockNow();tryBio()}
+if(LK?.h){lockNow();tryBio()}}
 if('serviceWorker' in navigator&&location.protocol==='https:'){navigator.serviceWorker.register('sw.js').catch(()=>{})}
 </script>
 </body>

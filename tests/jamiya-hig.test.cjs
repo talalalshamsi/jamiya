@@ -30,16 +30,17 @@ test('system dark theme, reduced motion, readable contrast and print isolation',
 });
 test('unchanged storage/lock identifiers and new PWA shell cache',()=>{
  assert.match(html,/const KEY='jamiya-v1'/);assert.match(html,/const LKEY='jamiya-lock'/);
- assert.match(sw,/const CACHE = 'jamiya-v10'/);
+ assert.match(sw,/const CACHE = 'jamiya-v11'/);
  for(const f of ['index.html','manifest.json','icon.svg','fonts/tajawal-ar-400.woff2','fonts/tajawal-la-800.woff2'])assert.ok(sw.includes("'./"+f+"'"));
 });
 test('cache activation cleans only old Jamiya caches, never other projects',async()=>{
  const handlers={},deleted=[],opened=[],matched=[];let waited;
- const context={self:{addEventListener:(n,fn)=>handlers[n]=fn,skipWaiting(){},clients:{claim(){}}},caches:{keys:async()=>['jamiya-v7','jamiya-v8','jamiya-v9','jamiya-v10','incira-v58','hub-v10','uae-calendar-v3'],delete:async k=>deleted.push(k),open:async k=>{opened.push(k);return {addAll:async()=>{},match:async r=>{matched.push(r);return 'cached-shell'}}}},fetch:async()=>{throw Error('offline')}};
+ const context={URL,self:{registration:{scope:'https://synthetic.example/jamiya/'},addEventListener:(n,fn)=>handlers[n]=fn,skipWaiting(){},clients:{claim(){}}},caches:{keys:async()=>['jamiya-v7','jamiya-v8','jamiya-v9','jamiya-v10','jamiya-v11','incira-v58','hub-v10','uae-calendar-v3'],delete:async k=>deleted.push(k),open:async k=>{opened.push(k);return {addAll:async()=>{},match:async r=>{matched.push(r);return 'cached-shell'}}}},fetch:async()=>{throw Error('offline')}};
  vm.runInNewContext(sw,context);
  handlers.activate({waitUntil:p=>waited=p});await waited;
- assert.deepEqual(deleted,['jamiya-v7','jamiya-v8','jamiya-v9']);
+ assert.deepEqual(deleted,['jamiya-v7','jamiya-v8','jamiya-v9','jamiya-v10']);
  let response;const request={method:'GET',url:'https://synthetic.example/jamiya/'};
  handlers.fetch({request,respondWith:p=>response=p});assert.equal(await response,'cached-shell');
- assert.deepEqual(opened,['jamiya-v10']);assert.deepEqual(matched,[request]);
+ assert.deepEqual(opened,['jamiya-v11']);assert.deepEqual(matched,[request]);
+ response=undefined;handlers.fetch({request:{method:'GET',url:'https://synthetic.example/other/sensitive'},respondWith:p=>response=p});assert.equal(response,undefined);handlers.fetch({request:{method:'GET',url:'https://synthetic.example/jamiya/?private=secret'},respondWith:p=>response=p});assert.equal(response,undefined);
 });

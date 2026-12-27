@@ -6,7 +6,7 @@ const server=http.createServer((req,res)=>{if(networkDown){req.socket.destroy();
 let checks=0;const pass=msg=>{checks++;console.log('PASS',msg)};
 (async()=>{
  await new Promise(r=>server.listen(0,'127.0.0.1',r));const url='http://127.0.0.1:'+server.address().port+'/';
- const browser=await ({chromium,webkit}[engine]).launch();
+ const browser=await ({chromium,webkit}[engine]).launch(engine==='chromium'&&process.env.JAMIYA_CHROMIUM_PATH?{executablePath:process.env.JAMIYA_CHROMIUM_PATH}:{});
  try{
   const context=await browser.newContext({viewport:{width:390,height:844},colorScheme:'light',reducedMotion:'reduce'});
   const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
@@ -87,6 +87,17 @@ let checks=0;const pass=msg=>{checks++;console.log('PASS',msg)};
   await page.locator('#pad').scrollIntoViewIfNeeded();const box=await page.locator('#pad').boundingBox();await page.mouse.move(box.x+30,box.y+25);await page.mouse.down();await page.mouse.move(box.x+130,box.y+65,{steps:8});await page.mouse.up();
   await page.locator('[data-act="saveout"]').click();await page.waitForFunction(()=>Object.values(JSON.parse(localStorage.getItem('jamiya-v1')).paidOut).includes(true));pass('approved full collection and signed payout saved');
   await page.locator('[data-act="pdf"][data-kind="out"]').first().click();await page.waitForFunction(()=>!!PDF?.blob);assert.equal(await page.evaluate(async()=>await PDF.blob.slice(0,8).text()),'%PDF-1.4');pass('actual branded delivery PDF generated');
+  await page.locator('#sheet [data-act="close"]').click();
+  const beforeVault=await state(),pw='Synthetic-long-passphrase-42';
+  await page.locator('#nav [data-tab="set"]').click();await page.locator('[data-act="vaultsetup"]').click();
+  await page.locator('#vaultPass').fill(pw);await page.locator('#vaultConfirm').fill(pw);await page.locator('[data-act="vaultactivate"]').click();
+  await page.waitForFunction(()=>JSON.parse(localStorage.getItem('jamiya-v1'))?.format==='jamiya-vault-v1');
+  const encrypted=await state();assert.ok(!JSON.stringify(encrypted).includes(beforeVault.members[0].name));assert.deepEqual(await page.evaluate(()=>JSON.parse(JSON.stringify(S))),beforeVault);pass('verified migration encrypts actual receipts and members without loss');
+  await page.reload();await page.locator('#vaultUnlockPass').waitFor();assert.equal(await page.locator('#view').innerText(),'');
+  await page.locator('#vaultUnlockPass').fill('Incorrect-synthetic-passphrase');await page.locator('[data-act="vaultunlock"]').click();await page.waitForFunction(()=>document.querySelector('#toast').textContent.includes('غير صحيحة'));assert.deepEqual(await state(),encrypted);pass('wrong passphrase cannot read or modify vault after reload');
+  await page.locator('#vaultUnlockPass').fill(pw);await page.locator('[data-act="vaultunlock"]').click();await page.waitForFunction(()=>!document.body.classList.contains('locked'));assert.deepEqual(await page.evaluate(()=>JSON.parse(JSON.stringify(S))),beforeVault);pass('correct passphrase restores every record');
+  await page.locator('#nav [data-tab="set"]').click();await page.locator('#sMgr').fill('مسؤول مشفر تجريبي');await page.locator('[data-act="saveset"]').click();await page.waitForFunction(iv=>JSON.parse(localStorage.getItem('jamiya-v1')).iv!==iv,encrypted.iv);assert.ok(!JSON.stringify(await state()).includes('مسؤول مشفر تجريبي'));pass('encrypted write rotates nonce and stores no plaintext');
+  await page.locator('[data-act="vaultlock"]').click();await page.locator('#vaultUnlockPass').waitFor();assert.equal(await page.evaluate(()=>vaultKey===null&&S.members.length===0&&PDF===null),true);pass('lock clears key, records, and document preview');
   assert.deepEqual(errors,[]);pass('no browser script errors');
   console.log(engine+' '+checks+' PASS');
   await context.close();

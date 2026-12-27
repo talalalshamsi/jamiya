@@ -55,6 +55,8 @@ let checks=0;const pass=msg=>{checks++;console.log('PASS',msg)};
   // Cut the local server's network responses instead of using WebKit's offline emulation,
   // which produced an internal navigation error even with an active service worker.
   networkDown=true;await page.reload({waitUntil:'domcontentloaded'});
+  assert.equal(new URL(page.url()).origin,new URL(url).origin,'offline document must retain app origin');
+  await page.locator('#nav [data-tab="home"]').waitFor({timeout:10000});
   assert.deepEqual(await state(),s1);pass('service worker cached shell loads offline, records preserved');
   networkDown=false;
   // Return from the deliberately disconnected navigation to a verified online document.

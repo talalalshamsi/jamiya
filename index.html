@@ -258,6 +258,8 @@ details summary{list-style:none}details summary::-webkit-details-marker{display:
   html,body,.sheet{background:#fff;color:var(--ink)}
   #toast{display:none!important}
 }
+.sheet input[type=checkbox]{width:auto;min-width:20px;min-height:20px;vertical-align:middle}
+.sheet input[type=file],#view input[type=file],.sheet input[type=datetime-local],.sheet select{width:100%;max-width:100%;min-width:0;box-sizing:border-box}
 </style>
 </head>
 <body>
@@ -280,18 +282,87 @@ const NAV=[
 let tab='home', payIdx=null, payFilter='all';
 
 function blank(){const d=new Date();return {name:'جمعيتي',amount:1000,start:d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'),day:5,payDay:6,manager:'',mgrSig:'',members:[],months:[],payments:{},paidOut:{},outSig:{},seq:1,target:10,reminded:{},tpl:{},lastMethod:'تحويل',schedSent:false}}
+const plain=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
+const finiteMoney=v=>typeof v==='number'&&Number.isFinite(v)&&v>0&&Number.isSafeInteger(Math.round(v*100))&&Math.abs(v*100-Math.round(v*100))<1e-6;
+const validMonth=v=>typeof v==='string'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(v);
+const validDay=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&!Number.isNaN(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
+const safeId=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,120}$/.test(v)&&!['__proto__','constructor','prototype'].includes(v);
+const safeImage=v=>!v||(typeof v==='string'&&/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/.test(v)&&v.length<=2200000);
+const LIMIT=1024*1024;
+const fileTypes=['image/png','image/jpeg','application/pdf'];
+function validateProof(v){
+ if(!plain(v)||!fileTypes.includes(v.type)||typeof v.name!=='string'||v.name.length>240||typeof v.data!=='string'||v.data.length>Math.ceil(LIMIT*4/3)+100||!v.data.startsWith('data:'+v.type+';base64,'))return false;
+ try{const x=atob(v.data.split(',')[1]);return x.length>0&&x.length<=LIMIT&&
+  (v.type==='application/pdf'?x.startsWith('%PDF-'):v.type==='image/png'?x.startsWith('\x89PNG\r\n\x1a\n'):x.charCodeAt(0)===255&&x.charCodeAt(1)===216&&x.charCodeAt(2)===255)}catch(_){return false}
+}
+function validSent(v){return !v||(typeof v==='string'&&v.length<=40&&!Number.isNaN(Date.parse(v)))}
+function safeTree(v,depth=0){
+ if(depth>30)throw Error('ملف غير صالح');
+ if(v&&typeof v==='object')for(const k of Object.keys(v)){if(['__proto__','constructor','prototype'].includes(k))throw Error('ملف غير صالح');safeTree(v[k],depth+1)}
+}
+function normalizeData(d){
+ if(!plain(d)||!Array.isArray(d.members))throw Error('الملف مو صحيح');
+ safeTree(d);
+ const x=Object.assign(blank(),d);
+ if(Array.isArray(x.order)){if(!x.months||!x.months.length)x.months=x.order.map(id=>[id,id]);delete x.order}
+ if(!x.payDay)x.payDay=Math.min(28,(x.day||5)+1);
+ if(!x.outSig)x.outSig={};if(!x.reminded)x.reminded={};if(!x.tpl)x.tpl={};
+ if(!finiteMoney(x.amount)||!validMonth(x.start)||!Number.isInteger(x.day)||x.day<1||x.day>27||!Number.isInteger(x.payDay)||x.payDay<=x.day||x.payDay>28||!Number.isSafeInteger(x.seq)||x.seq<1||!Number.isFinite(x.target)||typeof x.name!=='string'||typeof x.manager!=='string'||!safeImage(x.mgrSig)||!safeImage(x.deliveryBrand)||!Array.isArray(x.months)||!plain(x.payments)||!plain(x.paidOut)||!plain(x.outSig)||!plain(x.reminded)||!plain(x.tpl))throw Error('بيانات الجمعية غير صالحة');
+ const ids=new Set();
+ for(const m of x.members){if(!plain(m)||!safeId(m.id)||ids.has(m.id)||typeof m.name!=='string'||typeof m.shares!=='number'||m.shares<.5||!Number.isSafeInteger(m.shares*2)||!safeImage(m.sig)||m.agreed&&!validDay(m.agreed))throw Error('بيانات الأعضاء غير صالحة');ids.add(m.id)}
+ const rowKey=k=>/^\d+$/.test(k)&&Number(k)<x.months.length;
+ for(const row of x.months)if(!Array.isArray(row)||row.length!==2||!ids.has(row[0])||(row[1]!==null&&!ids.has(row[1])))throw Error('جدول غير صالح');
+ for(const [k,row] of Object.entries(x.payments)){
+  if(!rowKey(k)||!plain(row))throw Error('دفعات غير صالحة');
+  for(const [id,r] of Object.entries(row))if(!ids.has(id)||!plain(r)||!finiteMoney(r.amount)||!Number.isSafeInteger(r.no)||r.no<1||!validDay(r.date)||r.proof&&!validateProof(r.proof)||!validSent(r.sentAt))throw Error('إيصال دفع غير صالح');
+ }
+ for(const [k,v] of Object.entries(x.paidOut))if(!rowKey(k)||typeof v!=='boolean')throw Error('تسليم غير صالح');
+ for(const [k,row] of Object.entries(x.outSig)){
+  if(!rowKey(k)||!plain(row))throw Error('تسليم غير صالح');
+  for(const [id,r] of Object.entries(row))if(!ids.has(id)||!x.months[Number(k)].includes(id)||!plain(r)||!safeImage(r.sig)||!validDay(r.date)||r.amount!==undefined&&!finiteMoney(r.amount)||r.proof&&!validateProof(r.proof)||!validSent(r.sentAt))throw Error('إيصال تسليم غير صالح');
+ }
+ if(x.customTerms!==undefined&&(!Array.isArray(x.customTerms)||x.customTerms.length!==7||x.customTerms.some(r=>!Array.isArray(r)||r.length!==2||typeof r[0]!=='string'||!Array.isArray(r[1])||r[1].some(v=>typeof v!=='string'))))throw Error('نسخة الشروط غير صالحة');
+ if(x.termsVersion!==undefined&&(!Number.isSafeInteger(x.termsVersion)||x.termsVersion<1))throw Error('إصدار الشروط غير صالح');
+ if(x.scheduleApproval!==undefined&&x.scheduleApproval!==null&&(!plain(x.scheduleApproval)||typeof x.scheduleApproval.key!=='string'||typeof x.scheduleApproval.by!=='string'||!validSent(x.scheduleApproval.at)))throw Error('اعتماد الجدول غير صالح');
+ const snapshotOK=q=>plain(q)&&Number.isSafeInteger(q.version)&&q.version>0&&['member','shares','phone','due','months','association'].every(k=>typeof q[k]==='string')&&Array.isArray(q.sections)&&q.sections.every(r=>Array.isArray(r)&&r.length===2&&typeof r[0]==='string'&&Array.isArray(r[1])&&r[1].every(v=>typeof v==='string'));
+ for(const m of x.members){
+  const r=m.remoteInvite;if(r&&(!plain(r)||!['prepared','published','received','accepted','expired','revoked','invalid'].includes(r.status)||!/^[A-Za-z0-9_-]{22}$/.test(r.id)||!/^[A-Za-z0-9_-]{43}$/.test(r.token)||!/^[A-Za-z0-9_-]{43}$/.test(r.key)||!/^[0-9a-f]{64}$/.test(r.digest)||typeof r.cipher!=='string'||r.cipher.length>90000||!snapshotOK(r.snapshot)||signingOrigin(r.origin)!==r.origin||r.returned&&(!plain(r.returned)||!safeImage(r.returned.signature)||!validSent(r.returned.signedAt))))throw Error('رابط التوقيع في النسخة غير صالح');
+  if(m.termsSignedProof&&!validateProof(m.termsSignedProof)||m.agreementSnapshot&&!snapshotOK(m.agreementSnapshot)||m.termsRequest&&(!plain(m.termsRequest)||!Number.isSafeInteger(m.termsRequest.version)||!snapshotOK(m.termsRequest.snapshot)||m.termsRequest.version!==m.termsRequest.snapshot.version||!validSent(m.termsRequest.sentAt))||m.agreementHistory&&!Array.isArray(m.agreementHistory)||m.termsRequests&&!Array.isArray(m.termsRequests))throw Error('ملف الشروط الموقعة غير صالح')
+ }
+ if(x.outSeq!==undefined&&(!Number.isSafeInteger(x.outSeq)||x.outSeq<1))throw Error('تسلسل غير صالح');
+ if(x.memberArchive!==undefined&&!Array.isArray(x.memberArchive))throw Error('أرشيف الأعضاء غير صالح');
+ if(x.voided!==undefined&&!Array.isArray(x.voided))throw Error('سجل إلغاء غير صالح');
+ return x
+}
+let baseRaw=null,storageBlocked=false,storageError='';
 function load(){
- let s=blank();
- try{const r=localStorage.getItem(KEY);if(r)s=Object.assign(blank(),JSON.parse(r))}catch(e){}
- if(Array.isArray(s.order)){if(!s.months||!s.months.length)s.months=s.order.map(id=>[id,id]);delete s.order}
- if(!s.payDay)s.payDay=Math.min(28,(s.day||5)+1);
- if(!s.outSig)s.outSig={};
- if(!s.reminded)s.reminded={};
- if(!s.tpl)s.tpl={};
- return s;
+ try{baseRaw=localStorage.getItem(KEY);return baseRaw===null?blank():normalizeData(JSON.parse(baseRaw))}
+ catch(_){storageBlocked=true;storageError='تعذر قراءة البيانات. لم تُستبدل؛ نزّل النسخة الخام من الإعدادات أو استرجع نسخة سليمة.';return blank()}
 }
 let S=load();
-function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
+function save(){
+ if(localStorage.getItem(KEY)!==baseRaw)throw Error('البيانات تغيرت في نافذة أخرى. أعد تحميل التطبيق قبل أي تعديل.');
+ const raw=JSON.stringify(S);
+ localStorage.setItem(KEY,raw);baseRaw=raw;
+}
+function writing(fn,{recover=false}={}){
+ const run=()=>{
+  const prior=JSON.stringify(S),blocked=storageBlocked,rawBefore=baseRaw;
+  try{
+   if(document.body.classList.contains('locked')||document.body.classList.contains('cover'))throw Error('افتح قفل التطبيق أولاً');
+   if(storageBlocked&&!recover)throw Error(storageError);
+   if(localStorage.getItem(KEY)!==baseRaw)throw Error('البيانات تغيرت في نافذة أخرى. أعد تحميل التطبيق قبل أي تعديل.');
+   fn();
+  }catch(e){
+   const committed=baseRaw!==rawBefore;S=JSON.parse(committed?baseRaw:prior);storageBlocked=committed?false:blocked;
+   const msg=committed?'حُفظ التعديل، لكن تعذر تحديث الواجهة. أعد فتح التطبيق.':e?.name==='QuotaExceededError'?'مساحة التخزين ممتلئة؛ لم يُحفظ التعديل. نزّل نسخة احتياطية.':e?.message||'تعذر الحفظ؛ لم يُعتمد التعديل.';
+   try{render()}catch(_){}toast(msg);
+  }
+ };
+ if(navigator.locks?.request)return navigator.locks.request('jamiya-data-write',{mode:'exclusive'},run).catch(()=>toast('تعذر الحصول على قفل الحفظ. أعد فتح التطبيق.'));
+ // Browsers without Web Locks fail closed rather than risk concurrent writes.
+ toast('هذا المتصفح لا يدعم قفل الحفظ الآمن. افتح التطبيق في Safari أو متصفح حديث.');
+}
 
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -344,7 +415,20 @@ const started=()=>{const[y,m]=S.start.split('-').map(Number);return today()>=new
 const hasReceived=id=>S.months.some((p,k)=>S.paidOut[k]&&p.includes(id));
 const monthsOf=id=>S.months.map((p,k)=>p.includes(id)?k:-1).filter(k=>k>=0);
 const collected=i=>Object.values(S.payments[i]||{}).reduce((a,x)=>a+x.amount,0);
-const allPaid=i=>S.members.every(m=>rec(i,m.id));
+const cents=n=>Math.round(n*100);
+const scheduleKey=()=>JSON.stringify({start:S.start,day:S.day,payDay:S.payDay,amount:S.amount,members:S.members.map(m=>[m.id,m.shares]),months:S.months});
+const scheduleApproved=()=>!!S.scheduleApproval&&S.scheduleApproval.key===scheduleKey();
+const hasFinancial=()=>Object.values(S.payments).some(r=>Object.keys(r).length)||Object.values(S.paidOut).some(Boolean)||Object.values(S.outSig).some(r=>Object.keys(r).length)||(S.voided||[]).length>0;
+const lockedStructure=()=>{if(hasFinancial()||scheduleApproved()){toast('الجدول معتمد أو توجد دفعات؛ لا يمكن تغيير الأسهم أو الأعضاء والمواعيد.');return true}return false};
+const completeStructure=()=>S.members.length>0&&!openHalf()&&S.members.every(m=>Number.isSafeInteger(Math.round(due(m)*100))&&Math.abs(due(m)*100-Math.round(due(m)*100))<1e-6)&&Math.abs(pot()*100-Math.round(pot()*100))<1e-6;
+const allPaid=i=>Number.isInteger(i)&&i>=0&&i<S.months.length&&S.members.length>0&&completeStructure()&&S.members.every(m=>rec(i,m.id)&&cents(rec(i,m.id).amount)===cents(due(m)))&&cents(collected(i))===cents(pot());
+const canPayout=i=>allPaid(i)&&scheduleApproved();
+const hasOutEvidence=i=>!!S.paidOut[i]||Object.keys(S.outSig[i]||{}).length>0;
+const mismatch=i=>S.members.some(m=>rec(i,m.id)&&cents(rec(i,m.id).amount)!==cents(due(m)))||collected(i)>pot();
+const archive=(kind,i,id,record)=>(S.voided=S.voided||[]).push({kind,month:i,id,record:JSON.parse(JSON.stringify(record)),voidedAt:new Date().toISOString()});
+const outRec=(i,id)=>(S.outSig[i]||{})[id];
+const historicalOut=(i,id)=>outRec(i,id)?.amount??outAmt(i);
+const payoutLabel=(i,id)=>outRec(i,id)?.no?'تسليم '+outRec(i,id).no:'تسليم '+fmtM(i);
 
 function lateList(){
  const out=[],ci=curIdx();
@@ -377,7 +461,7 @@ const remindedOn=(i,id)=>(S.reminded[i]||{})[id];
 function markReminded(i,id){(S.reminded[i]=S.reminded[i]||{})[id]=iso(new Date());save()}
 function remindedTxt(i,id){const d=remindedOn(i,id);if(!d)return '';const n=daysTo(parseIso(d));return n===0?'ذكّرته اليوم':n===-1?'ذكّرته أمس':'ذكّرته '+parseIso(d).toLocaleDateString('ar-AE-u-nu-latn',{day:'numeric',month:'long'})}
 function groupText(i){const P=S.payments[i]||{},n=S.members.filter(m=>P[m.id]).length,k=S.members.length-n;
- return `تحديث جمعية «${S.name}» · ${fmtM(i)}\n✅ دفعوا: ${n} من ${S.members.length}\n${k?`⏳ باقي: ${k} · آخر موعد ${fmtD(dueDate(i))}`:'🎉 اكتمل المبلغ'}\nالمستلم هالشهر: ${recipNames(i)} (${fmtD(payoutDate(i))})`}
+ return `تحديث جمعية «${S.name}» · ${fmtM(i)}\n✅ دفعوا: ${n} من ${S.members.length}\n${k?`⏳ باقي: ${k} · آخر موعد ${fmtD(dueDate(i))}`:allPaid(i)?'🎉 اكتمل المبلغ':'تحتاج الدفعات والجدول إلى مراجعة'}\nالمستلم هالشهر: ${recipNames(i)} (${fmtD(payoutDate(i))})`}
 function waBtn(m,i,k,label,cls='sm'){return m.phone?`<a class="btn wa ${cls}" target="_blank" href="${waLink(m,fill(k,m,i))}" data-act="wa" data-id="${m.id}" data-i="${i}">${label}</a>`:`<button class="btn icon ${cls}" data-act="edit" data-id="${m.id}">أضف رقمه</button>`}
 let toastT;function toast(t){const e=$('#toast');e.textContent=t;e.classList.add('show');clearTimeout(toastT);toastT=setTimeout(()=>e.classList.remove('show'),2200)}
 function avc(n){let h=0;for(const ch of String(n||''))h=(h*31+ch.charCodeAt(0))>>>0;return 'c'+(h%6)}
@@ -385,7 +469,7 @@ const avatar=(m,extra='')=>`<div class="av ${avc(m?.name)} ${extra}">${initial(m
 function receiptText(m,i){const r=rec(i,m.id);return `إيصال دفع رقم ${r.no}\nجمعية: ${S.name}\nالعضو: ${m.name}\nالشهر: ${fmtM(i)}\nالأسهم: ${shareTxt(m.shares)}\nالمبلغ: ${money(r.amount)}${r.method?`\nطريقة الدفع: ${r.method}`:''}\nتاريخ الدفع: ${fmtD(parseIso(r.date))}\nشكراً لك`}
 
 /* الشروط والأحكام */
-function termsSections(){
+function defaultTermsSections(){
  const n=totalShares();
  return [
  ['ملخص الجمعية',[
@@ -418,6 +502,105 @@ function termsSections(){
  ['إقرار العضو',[
   'أنا الموقّع قريت الشروط ووافقت عليها، وألتزم أدفع القسط كل شهر لين تخلص الجمعية، وأي مبلغ يظل علي بعد ما أستلم مبلغي يعتبر دين في ذمتي لباقي الأعضاء.']]
  ];
+}
+const termsVersion=()=>S.termsVersion||1;
+function termsSections(){const defaults=defaultTermsSections();return S.customTerms?[defaults[0],...S.customTerms]:defaults}
+const agreedCurrent=m=>!!m.agreed&&(m.agreementVersion||1)===termsVersion()&&(!m.agreementSnapshot||m.agreementSnapshot.legacy||JSON.stringify({...m.agreementSnapshot,capturedAt:null})===JSON.stringify({...termsSnapshot(m),capturedAt:null}));
+function termsSnapshot(m){return {version:termsVersion(),sections:JSON.parse(JSON.stringify(termsSections())),member:m.name,shares:shareTxt(m.shares),phone:m.phone||'',due:money(due(m)),months:monthsOf(m.id).map(fmtM).join('، '),association:S.name,capturedAt:new Date().toISOString()}}
+function keepAgreement(m){
+ if(!m.agreed)return;
+ const history=m.agreementHistory=m.agreementHistory||[];
+ history.push({agreed:m.agreed,sig:m.sig||'',version:m.agreementVersion||1,snapshot:m.agreementSnapshot||{...termsSnapshot(m),legacy:true},proof:m.termsSignedProof||null,receivedAt:m.termsReceivedAt||null});
+}
+function editTerms(){
+ const L=termsSections().slice(1);
+ sheet(`<h2>تعديل الشروط والأحكام</h2><div class="mute">الإصدار الحالي ${termsVersion()}؛ ملخص المبالغ محسوب تلقائياً. التعديل يتطلب اعتماد الأعضاء من جديد.</div>${L.map(([title,lines],i)=>`<label for="termsHead${i}">عنوان البند</label><input id="termsHead${i}" value="${esc(title)}"><label for="termsBody${i}">النص (كل نقطة في سطر)</label><textarea id="termsBody${i}" rows="4">${esc(lines.join('\n'))}</textarea>`).join('')}<div class="actions"><button class="btn" data-act="termssave">حفظ إصدار جديد</button><button class="btn icon" data-act="close">إلغاء</button></div>`)
+}
+function showTermsText(id){
+ const m=mem(id),q=m?.termsRequest;if(!q)return;const t=snapshotText(q.snapshot);
+ sheet(`<h2>نص الشروط</h2><textarea id="remoteText" rows="12" readonly>${esc(t)}</textarea><div class="actions">${phone(m.phone)?`<a class="btn wa" target="_blank" rel="noopener noreferrer" href="${waLink(m,t)}">فتح واتساب</a>`:''}<button class="btn sec" data-act="copyremote">نسخ النص</button><button class="btn icon" data-act="close">إغلاق</button></div>`)
+}
+function showTermsReturn(id){
+ const m=mem(id),q=m?.termsRequest;if(!q){toast('جهّز نسخة الشروط للإرسال أولاً');return}
+ sheet(`<h2>استلام الشروط الموقعة</h2><div class="mute">${esc(m.name)} · الإصدار ${q.version} · ${q.sentAt?'تم تسجيل الإرسال '+esc(sentLabel(q.sentAt)):'لم يسجل الإرسال'}</div><label for="proofFile">الملف الموقّع الذي أعاده العضو</label><input id="proofFile" type="file" accept="application/pdf,image/png,image/jpeg"><div id="proofStatus" class="mute" role="status">PDF أو JPG أو PNG حتى 1 MB</div><label><input id="termsVerified" type="checkbox"> راجعت اسم العضو والإصدار والتوقيع في الملف</label><div class="actions"><button class="btn" data-act="termsaccept" data-id="${id}">حفظ واعتماد النسخة</button><button class="btn icon" data-act="close">إلغاء</button></div>`)
+}
+// Remote signing is opt-in. Owner credential is memory-only; not included in any backup.
+let signingSession=null;
+const remoteBusy=new Set();
+const enc64=b=>{let z='';for(let i=0;i<b.length;i+=8192)z+=String.fromCharCode(...b.subarray(i,i+8192));return btoa(z).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')};
+const dec64=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),x=>x.charCodeAt(0));
+const rand64=n=>enc64(crypto.getRandomValues(new Uint8Array(n)));
+const hexHash=async v=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(v))),b=>b.toString(16).padStart(2,'0')).join('');
+async function remoteCrypto(mode,invite,part,value){
+ const key=await crypto.subtle.importKey('raw',dec64(invite.key),'AES-GCM',false,['encrypt','decrypt']),aad=new TextEncoder().encode('jamiya:'+part+':'+invite.id);
+ if(mode==='seal'){const iv=crypto.getRandomValues(new Uint8Array(12)),c=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:aad},key,new TextEncoder().encode(JSON.stringify(value)));return enc64(iv)+'.'+enc64(new Uint8Array(c))}
+ const [iv,c]=value.split('.');return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:dec64(iv),additionalData:aad},key,dec64(c))))
+}
+function snapshotText(q){
+ return `شروط وأحكام جمعية «${q.association}» · الإصدار ${q.version}\nالعضو: ${q.member} · ${q.shares} · القسط ${q.due}\nشهر الاستلام: ${q.months||'—'}\n\n`+q.sections.map(([title,lines])=>title+'\n'+lines.map((l,i)=>(title==='ملخص الجمعية'?'• ':(i+1)+'. ')+l).join('\n')).join('\n\n')
+}
+function signingOrigin(raw){const u=new URL(raw);if(u.protocol!=='https:'||u.username||u.password||u.pathname!=='/'||u.search||u.hash)throw Error('أدخل عنوان HTTPS للخادم فقط');return u.origin}
+async function signingPost(path,body,session=signingSession){
+ if(!session)throw Error('اربط خدمة التوقيع الآمن من الإعدادات أولاً');
+ const r=await fetch(session.origin+'/api/owner/'+path,{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+session.key},body:JSON.stringify(body),credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer'});
+ let o;try{o=await r.json()}catch(_){throw Error('استجابة خادم التوقيع غير صالحة')}
+ if(!r.ok)throw Error(o.message||'تعذر الاتصال بخادم التوقيع');return o
+}
+function signingSettings(){
+ sheet(`<h2>ربط خدمة التوقيع الآمن</h2><div class="mute">تحتاج خدمة توقيع مهيأة خاصة بجمعيتي. المفتاح يبقى في ذاكرة هذه الجلسة فقط ولا يدخل في النسخة الاحتياطية.</div><label for="signOrigin">عنوان الخدمة HTTPS</label><input id="signOrigin" type="url" value="${esc(signingSession?.origin||'')}" placeholder="https://"><label for="signKey">مفتاح مسؤول الخدمة</label><input id="signKey" type="password" autocomplete="off"><div class="actions"><button class="btn" data-act="signconnect">تحقق واتصل</button><button class="btn icon" data-act="signdisconnect">قطع الاتصال</button><button class="btn icon" data-act="close">إغلاق</button></div>`)
+}
+async function signingConnect(){
+ try{const origin=signingOrigin($('#signOrigin').value.trim()),key=$('#signKey').value.trim();if(!/^[A-Za-z0-9_-]{43}$/.test(key))throw Error('مفتاح الخدمة غير صالح');const session={origin,key};await signingPost('check',{},session);if(document.body.classList.contains('locked'))throw Error('أعد فتح التطبيق');signingSession=session;close();render();toast('تم الاتصال بخدمة التوقيع')}catch(e){toast(e.message||'تعذر الاتصال')}
+}
+function signLink(q){return q.origin+'/sign#'+new URLSearchParams({id:q.id,t:q.token,k:q.key}).toString()}
+function showRemoteShare(id){
+ const m=mem(id),q=m?.remoteInvite;if(!q||q.status!=='published')return;
+ const msg=snapshotText(q.snapshot)+'\n\nللتوقيع الإلكتروني، افتح رابطك الخاص (لا تشاركه):\n'+signLink(q);
+ sheet(`<h2>إرسال الشروط نصاً للعضو</h2><div class="mute">${esc(m.name)} · الإصدار ${q.snapshot.version} · رابط خاص محدود الصلاحية</div><textarea id="remoteText" readonly rows="11">${esc(msg)}</textarea><div class="actions">${phone(m.phone)?`<a target="_blank" rel="noopener noreferrer" class="btn wa" href="${waLink(m,msg)}">فتح واتساب للإرسال</a>`:''}<button class="btn sec" data-act="copyremote">نسخ النص والرابط</button><button class="btn icon" data-act="remotemarksent" data-id="${id}">سجلت الإرسال</button><button class="btn icon" data-act="close">إغلاق</button></div><p class="mute">فتح واتساب لا يعني الإرسال؛ سجّل وقت الإرسال بعد إتمامه.</p>`)
+}
+async function remotePrepare(id){
+ if(!signingSession){signingSettings();return}if(remoteBusy.has(id))return;remoteBusy.add(id);
+ try{
+  let m=mem(id),q=m?.remoteInvite;const session=signingSession;
+  if(!m)return;if(q&&['published','prepared'].includes(q.status)&&q.origin!==session.origin)throw Error('اتصل بالخدمة الأصلية لهذه الدعوة');
+  if(q&&q.status==='published'){if(snapshotText(q.snapshot)!==snapshotText(termsSnapshot(m)))throw Error('تغيرت الشروط منذ إنشاء الرابط. اجلب التوقيع السابق أو ألغ الرابط ثم أنشئ نسخة جديدة.');showRemoteShare(id);return}
+  if(q&&q.status==='received'){showRemoteReview(id);return}
+  if(q&&q.status==='prepared'&&snapshotText(q.snapshot)!==snapshotText(termsSnapshot(m)))throw Error('تغيرت الشروط؛ ألغ الدعوة السابقة قبل إصدار رابط جديد.');
+  if(!q||!['prepared','published'].includes(q.status)){
+   const snap=termsSnapshot(m),contents=snapshotText(snap),digest=await hexHash(contents);
+   q={id:rand64(16),token:rand64(32),key:rand64(32),origin:session.origin,snapshot:snap,digest,status:'prepared',createdAt:new Date().toISOString()};
+   q.cipher=await remoteCrypto('seal',q,'invite',{member:snap.member,version:snap.version,digest,text:contents});
+   if(q.cipher.length>90000)throw Error('نص الشروط طويل جداً؛ اختصره قبل الإرسال');
+   await writing(()=>{const target=mem(id);if(!target||snapshotText(termsSnapshot(target))!==contents)throw Error('تغيرت شروط العضو أثناء تجهيز الرابط؛ أعد المحاولة');if(target.remoteInvite)(target.remoteHistory=target.remoteHistory||[]).push(target.remoteInvite);target.remoteInvite=q;save()});
+   if(mem(id)?.remoteInvite?.id!==q.id)throw Error('لم تُحفظ الدعوة محلياً؛ لم تُنشأ على الخادم');
+  }
+  const r=await signingPost('create',{id:q.id,tokenHash:await hexHash(q.token),cipher:q.cipher},session);
+  if(r.id!==q.id||!Number.isFinite(r.expiresAt))throw Error('رد غير مطابق للدعوة');
+  await writing(()=>{const target=mem(id);if(target?.remoteInvite?.id!==q.id)throw Error('الدعوة تغيرت');target.remoteInvite.status='published';target.remoteInvite.expiresAt=r.expiresAt;save();render();showRemoteShare(id)});
+ }catch(e){toast(e.message||'تعذر تجهيز الرابط')}finally{remoteBusy.delete(id)}
+}
+async function remotePull(id){
+ const m=mem(id),q=m?.remoteInvite,session=signingSession;if(!q||!session){signingSettings();return}
+ if(q.origin!==session.origin){toast('اتصل بالخدمة الأصلية للدعوة');return}if(remoteBusy.has(id))return;remoteBusy.add(id);
+ try{
+  const r=await signingPost('status',{id:q.id},session);
+  if(r.status==='signed'){
+   let a;try{a=await remoteCrypto('open',q,'signature',r.response);
+    if(a.id!==q.id||a.digest!==q.digest||a.version!==q.snapshot.version||a.name!==q.snapshot.member.trim()||a.consent!==true||!safeImage(a.signature)||!validateProof({name:'signature.png',type:'image/png',data:a.signature})||!Number.isFinite(r.signedAt))throw Error('invalid');
+   }catch(_){await writing(()=>{const target=mem(id);if(target?.remoteInvite?.id!==q.id)throw Error('الدعوة تغيرت');target.remoteInvite.status='invalid';target.remoteInvite.invalidResponse=r.response;save();render();showEdit(id);toast('الرد غير مطابق؛ حُفظ للمراجعة ولم يُعتمد. أنشئ رابطاً جديداً.')});return}
+   await writing(()=>{const target=mem(id);if(target?.remoteInvite?.id!==q.id)throw Error('الدعوة تغيرت');if(target.remoteInvite.status==='accepted'){toast('هذا التوقيع معتمد سابقاً');return}target.remoteInvite.status='received';target.remoteInvite.returned={signature:a.signature,signedAt:new Date(r.signedAt).toISOString(),name:a.name,digest:a.digest};save();render();showRemoteReview(id)});
+  }else if(['expired','revoked'].includes(r.status))await writing(()=>{const target=mem(id);if(target?.remoteInvite?.id!==q.id)throw Error('الدعوة تغيرت');target.remoteInvite.status=r.status;save();render();showEdit(id);toast('الرابط منتهي أو ملغى')});
+  else toast('لم يصل توقيع العضو بعد');
+ }catch(e){toast(e.message||'تعذر جلب التوقيع')}finally{remoteBusy.delete(id)}
+}
+function showRemoteReview(id){
+ const m=mem(id),q=m?.remoteInvite;if(!q?.returned)return;
+ sheet(`<h2>مراجعة التوقيع المستلم</h2><div class="mute">${esc(q.returned.name)} · الإصدار ${q.snapshot.version} · وصل ${esc(sentLabel(q.returned.signedAt))}</div><div class="receipt" style="white-space:pre-wrap">${esc(snapshotText(q.snapshot))}</div><img style="display:block;max-width:100%;max-height:180px;background:white" src="${q.returned.signature}" alt="توقيع العضو المستلم"><label><input type="checkbox" id="remoteVerified"> راجعت هوية العضو والنص والتوقيع</label><div class="actions"><button class="btn" data-act="remoteaccept" data-id="${id}">اعتماد وحفظ</button><button class="btn icon" data-act="close">إغلاق</button></div><div class="mute">امتلاك الرابط ليس إثباتاً مستقلاً للهوية؛ لا تعتمد توقيعاً غير معروف.</div>`)
+}
+async function remoteRevoke(id){
+ const q=mem(id)?.remoteInvite,session=signingSession;if(!q||!session){signingSettings();return}if(q.origin!==session.origin){toast('اتصل بالخدمة الأصلية');return}
+ if(!confirm('إلغاء الرابط السابق؟ لن يستطيع العضو التوقيع عليه.'))return;
+ try{await signingPost('revoke',{id:q.id},session);await writing(()=>{const m=mem(id);if(m?.remoteInvite?.id!==q.id)throw Error('الدعوة تغيرت');m.remoteInvite.status='revoked';save();render();showEdit(id)})}catch(e){toast(e.message||'تعذر إلغاء الرابط؛ اسحب حالة التوقيع أولاً')}
 }
 function termsText(m){
  const head=`شروط وأحكام جمعية «${S.name}»`+(m?`\nالعضو: ${m.name} · ${shareTxt(m.shares)} · القسط ${money(due(m))}${monthsOf(m.id).length?`\nشهر الاستلام: ${monthsOf(m.id).map(fmtM).join('، ')}`:''}`:'');
@@ -488,24 +671,26 @@ async function buildDoc(kind,id,i){
  try{await Promise.all([500,700,800].map(w=>document.fonts.load(`${w} 30px Tajawal`)))}catch(_){}
  const m=mem(id),mg=await loadImg(S.mgrSig),D=new Doc(),mgr={label:'مسؤول الجمعية',img:mg,name:S.manager||'',empty:'لم يضف توقيعه'};
  let name='',label='';
- if(kind==='terms'){
-  const si=await loadImg(m.sig);label='الشروط والأحكام';name=`الشروط والأحكام - ${m.name}.pdf`;
-  D.title(`شروط وأحكام جمعية «${S.name}»`,'إقرار عضو');
-  D.table([['العضو',m.name],['رقم الواتساب',m.phone||'—'],['الأسهم',shareTxt(m.shares)],['القسط الشهري',money(due(m))],['شهر الاستلام',monthsOf(m.id).map(fmtM).join('، ')||'—']]);
-  for(const [t,l] of termsSections()){D.head(t);l.forEach((x,k)=>D.text(x,{indent:t==='ملخص الجمعية'?30:46,num:t==='ملخص الجمعية'?'•':(k+1)+'.'}))}
-  D.sigs([{label:'توقيع العضو',img:si,name:m.name,date:m.agreed?fmtD(parseIso(m.agreed)):'',empty:m.agreed?'وافق بدون توقيع إلكتروني':'لم يوقّع'},mgr]);
+ if(kind==='terms'||kind==='terms-request'){
+  const requested=kind==='terms-request',q=requested?m.termsRequest:(m.agreementSnapshot||termsSnapshot(m));if(!q)throw Error('لا توجد نسخة للإرسال');
+  const snap=q.snapshot||q,si=requested?null:await loadImg(m.sig);label='الشروط والأحكام';name=`الشروط والأحكام V${snap.version} - ${snap.member}.pdf`;
+  D.title(`شروط وأحكام جمعية «${snap.association}»`,`إقرار عضو · الإصدار ${snap.version}`);
+  D.table([['العضو',snap.member],['رقم الواتساب',snap.phone||'—'],['الأسهم',snap.shares],['القسط الشهري',snap.due],['شهر الاستلام',snap.months||'—']]);
+  for(const [t,l] of snap.sections){D.head(t);l.forEach((x,k)=>D.text(x,{indent:t==='ملخص الجمعية'?30:46,num:t==='ملخص الجمعية'?'•':(k+1)+'.'}))}
+  if(!requested&&snap.legacy)D.text('نسخة مستخرجة من سجل سابق؛ تاريخ النسخة الأصلية غير مثبت.',{sz:24,color:'#965013'});
+  D.sigs([{label:'توقيع العضو',img:si,name:snap.member,date:requested?'':m.agreed?fmtD(parseIso(m.agreed)):'',empty:requested?'يوقّع العضو هنا ويرجع الملف':m.termsSignedProof?'الملف الموقّع محفوظ بشكل مستقل':m.agreed?'وافق بدون توقيع إلكتروني':'لم يوقّع'},mgr]);
  }else if(kind==='pay'){
   const r=rec(i,id);label=`إيصال دفع رقم ${r.no}`;name=`إيصال دفع ${r.no} - ${m.name}.pdf`;
   D.title('إيصال استلام دفعة',`رقم ${r.no}`);
   D.text(`استلمت أنا مسؤول جمعية «${S.name}» من ${m.name} مبلغ ${money(r.amount)}، وهو قسط شهر ${fmtM(i)} عن ${shareTxt(m.shares)}.`,{sz:30,lh:1.8,gap:24});
-  D.table([['رقم الإيصال',String(r.no)],['العضو',m.name],['الشهر',fmtM(i)],['الأسهم',shareTxt(m.shares)],['المبلغ',money(r.amount)],...(r.method?[['طريقة الدفع',r.method]]:[]),['تاريخ الدفع',fmtD(parseIso(r.date))]]);
+  D.table([['رقم الإيصال',String(r.no)],['العضو',m.name],['الشهر',fmtM(i)],['الأسهم',shareTxt(m.shares)],['المبلغ',money(r.amount)],...(r.method?[['طريقة الدفع',r.method]]:[]),['تاريخ الدفع',fmtD(parseIso(r.date))],...(r.sentAt?[['وقت الإرسال (يدوي)',sentLabel(r.sentAt)]]:[]),...(r.proof?[['إثبات التحويل','مرفق في سجل التطبيق']]:[])]);
   D.sigs([mgr]);
  }else{
-  const o=(S.outSig[i]||{})[id]||{},si=await loadImg(o.sig);label=`إيصال تسليم شهر ${fmtM(i)}`;name=`إيصال تسليم ${fmtM(i)} - ${m.name}.pdf`;
-  D.title('إيصال تسليم مبلغ الجمعية',`شهر ${fmtM(i)} · الدور ${i+1} من ${S.months.length}`);
-  D.text(`أقر أنا ${m.name} بأني استلمت من مسؤول جمعية «${S.name}» مبلغ ${money(outAmt(i))}، وهو مبلغ استلامي لشهر ${fmtM(i)}، وألتزم أكمّل دفع الأقساط الشهرية لين تخلص الجمعية.`,{sz:30,lh:1.8,gap:24});
-  D.table([['المستلم',m.name],['الشهر',fmtM(i)],['المبلغ',money(outAmt(i))],['تاريخ التسليم',o.date?fmtD(parseIso(o.date)):'—']]);
-  D.sigs([{label:'توقيع المستلم',img:si,name:m.name,date:o.date?fmtD(parseIso(o.date)):'',empty:'لم يوقّع'},mgr]);
+  const o=(S.outSig[i]||{})[id]||{},si=await loadImg(o.sig),brand=await loadImg(S.deliveryBrand);if(brand){const scale=Math.min(1,440/brand.width,220/brand.height),w=brand.width*scale,h=brand.height*scale;D.need(h+22);D.x.drawImage(brand,(PW-w)/2,D.y,w,h);D.y+=h+22}label=`إيصال تسليم شهر ${fmtM(i)}`;name=`إيصال تسليم ${fmtM(i)} - ${m.name}.pdf`;
+  D.title('إيصال تسليم مبلغ الجمعية',`${payoutLabel(i,id)} · شهر ${fmtM(i)}`);
+  D.text(`أقر أنا ${m.name} بأني استلمت من مسؤول جمعية «${S.name}» مبلغ ${money(historicalOut(i,id))}، وهو مبلغ استلامي لشهر ${fmtM(i)}، وألتزم أكمّل دفع الأقساط الشهرية لين تخلص الجمعية.`,{sz:30,lh:1.8,gap:24});
+  D.table([['المستلم',m.name],['الشهر',fmtM(i)],['المبلغ',money(historicalOut(i,id))],['تاريخ التسليم',o.date?fmtD(parseIso(o.date)):'—'],...(o.method?[['طريقة التسليم',o.method]]:[]),...(o.sentAt?[['وقت الإرسال (يدوي)',sentLabel(o.sentAt)]]:[]),...(o.proof?[['إثبات التحويل','مرفق في سجل التطبيق']]:[])]);
+  if(o.amount===undefined)D.text('إيصال سابق: مبلغ التسليم التاريخي غير محفوظ؛ الرقم محسوب حسب الإعدادات الحالية ويحتاج المراجعة.',{sz:22,color:'#965013'});D.sigs([{label:'توقيع المستلم',img:si,name:m.name,date:o.date?fmtD(parseIso(o.date)):'',empty:'لم يوقّع'},mgr]);
  }
  D.finish(label);
  return {blob:pdfBlob(D.pages),name:name.replace(/[\/\\:*?"<>|]/g,'-'),preview:D.pages[0].toDataURL('image/jpeg',0.7)};
@@ -541,19 +726,65 @@ function showMgrSig(){
 }
 function showPayout(i,k){
  const ids=recips(i),id=ids[k],m=mem(id);if(!m)return;
- sheet(`<div class="row between"><h2 style="margin:0">تسليم مبلغ ${fmtM(i)}</h2><button class="btn icon" data-act="close" aria-label="إغلاق">✕</button></div>
+ sheet(`${brandMarkup()}<div class="row between"><h2 style="margin:0">تسليم مبلغ ${fmtM(i)}</h2><button class="btn icon" data-act="close" aria-label="إغلاق">✕</button></div>
  ${ids.length>1?`<div class="mute" style="margin-top:4px">المستلم ${k+1} من ${ids.length}</div>`:''}
  <div class="receipt" style="line-height:1.8">أقر أنا <b>${esc(m.name)}</b> بأني استلمت مبلغ <b>${money(outAmt(i))}</b>، وهو مبلغ استلامي لشهر ${fmtM(i)}، وألتزم أكمّل دفع الأقساط لين تخلص الجمعية.</div>
- <div class="mute">توقيع المستلم:</div>${sigPad()}
+ <label for="outMethod">طريقة التسليم</label><select id="outMethod"><option>تحويل</option><option>كاش</option></select>${proofFields(outRec(i,id)||{})}<div class="mute">توقيع المستلم:</div>${sigPad()}
  <div class="actions" style="margin-top:14px"><button class="btn icon" data-act="close">إلغاء</button><button class="btn" data-act="saveout" data-i="${i}" data-k="${k}">تأكيد الاستلام</button></div>`);initPad();
 }
 function showOutDone(i){
  const ids=recips(i);
- sheet(`<div class="row between"><h2 style="margin:0">تم تسليم مبلغ ${fmtM(i)} ✓</h2><button class="btn icon" data-act="close" aria-label="إغلاق">✕</button></div>
- <div class="list" style="margin-top:8px">${ids.map(id=>{const o=(S.outSig[i]||{})[id]||{};return `<div class="item"><div class="grow"><div class="name">${esc(mem(id)?.name||'—')}</div><div class="mute">${money(outAmt(i))}${o.date?' · '+fmtD(parseIso(o.date)):''}</div></div><button class="btn sm" data-act="pdf" data-kind="out" data-id="${id}" data-i="${i}">إيصال التسليم PDF</button></div>`}).join('')}</div>
+ sheet(`${brandMarkup()}<div class="row between"><h2 style="margin:0">تم تسليم مبلغ ${fmtM(i)} ✓</h2><button class="btn icon" data-act="close" aria-label="إغلاق">✕</button></div>
+ <div class="list" style="margin-top:8px">${ids.map(id=>{const o=(S.outSig[i]||{})[id]||{};return `<div class="item"><div class="grow"><div class="name">${esc(mem(id)?.name||'—')}</div><div class="mute">${money(historicalOut(i,id))}${o.date?' · '+fmtD(parseIso(o.date)):''}</div></div><button class="btn sm" data-act="pdf" data-kind="out" data-id="${id}" data-i="${i}">إيصال التسليم PDF</button></div>${proofInfo('out',i,id,o)}`}).join('')}</div>
  <div class="actions" style="margin-top:12px;justify-content:flex-start"><button class="btn red sm" data-act="unout" data-i="${i}">إلغاء التسليم</button></div>`);
 }
 
+let proofDraft=null,proofBusy=false,proofInvalid=false;
+function resetProof(){proofDraft=null;proofBusy=false;proofInvalid=false}
+function localDatetime(s){if(!s)return '';const d=new Date(s);return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16)}
+function sentLabel(s){return s?new Date(s).toLocaleString('ar-AE-u-nu-latn'):'لم يُسجل'}
+function proofFields(r={}){
+ return `<div class="card" style="margin-top:12px"><label for="proofFile">إيصال التحويل البنكي (اختياري)</label><input id="proofFile" type="file" accept="image/png,image/jpeg,application/pdf"><div class="mute" id="proofStatus" role="status">${r.proof?esc(r.proof.name):'صورة JPG أو PNG أو ملف PDF، حتى 1 MB'}</div><label for="sentAt">وقت إرسال الإيصال (تسجيل يدوي)</label><input id="sentAt" type="datetime-local" value="${localDatetime(r.sentAt)}"><div class="mute">لا يعني التسجيل أن التطبيق أرسل الرسالة.</div></div>`
+}
+function takeProof(r={}){
+ if(proofBusy||proofInvalid)throw Error('انتظر اكتمال اختيار الملف أو اختر ملفاً صالحاً.');
+ const v=$('#sentAt')?.value;
+ const sentAt=v?new Date(v).toISOString():undefined;
+ return {...(r.proof?{proof:r.proof}:{}),...(proofDraft?{proof:proofDraft}:{}),...(sentAt?{sentAt}:{}),...(!sentAt&&r.sentAt?{sentAt:''}:{})}
+}
+function proofInfo(kind,i,id,r){
+ return `<div class="card" style="margin-top:10px"><div class="mute">إثبات التحويل: ${r.proof?esc(r.proof.name):'غير مرفق'} · وقت الإرسال: ${esc(sentLabel(r.sentAt))}</div><div class="actions"><button class="btn sec sm" data-act="evidence" data-kind="${kind}" data-id="${id}" data-i="${i}">إثبات التحويل / الإرسال</button>${r.proof?`<button class="btn icon sm" data-act="proofdownload" data-kind="${kind}" data-id="${id}" data-i="${i}">تنزيل الإثبات</button>`:''}</div></div>`
+}
+function receiptRecord(kind,i,id){return kind==='pay'?rec(i,id):kind==='out'?outRec(i,id):null}
+function showEvidence(kind,i,id){
+ const r=receiptRecord(kind,i,id);if(!r)return;
+ sheet(`<h2>إثبات التحويل والإرسال</h2>${proofFields(r)}<div class="actions"><button class="btn" data-act="proofsave" data-kind="${kind}" data-id="${id}" data-i="${i}">حفظ</button><button class="btn icon" data-act="close">إلغاء</button></div>`)
+}
+function downloadProof(r){
+ if(!r?.proof||!validateProof(r.proof))return;
+ const p=r.proof,bin=atob(p.data.split(',')[1]),bytes=Uint8Array.from(bin,x=>x.charCodeAt(0));
+ const u=URL.createObjectURL(new Blob([bytes],{type:p.type})),a=document.createElement('a');a.href=u;a.download=p.name.replace(/[\/\\:*?"<>|]/g,'-');document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),4000)
+}
+function readProof(input){
+ const f=input.files?.[0],status=$('#proofStatus');proofDraft=null;proofInvalid=false;proofBusy=false;if(!f)return;
+ if(!fileTypes.includes(f.type)||f.size>LIMIT||f.size<=0){proofInvalid=true;status.textContent='الملف غير صالح أو أكبر من 1 MB';return}
+ proofBusy=true;status.textContent='جاري قراءة الملف…';const fr=new FileReader();
+ fr.onerror=()=>{if($('#proofFile')!==input)return;proofBusy=false;proofInvalid=true;status.textContent='تعذر قراءة الملف'};
+ fr.onload=()=>{if($('#proofFile')!==input)return;proofBusy=false;const x={name:f.name.slice(0,240),type:f.type,data:fr.result,recordedAt:new Date().toISOString()};if(!validateProof(x)){proofInvalid=true;status.textContent='محتوى الملف غير صالح';return}proofDraft=x;status.textContent=f.name};
+ fr.readAsDataURL(f)
+}
+function brandMarkup(){return S.deliveryBrand?`<img src="${S.deliveryBrand}" alt="هوية طلال الشامسي" style="display:block;width:100%;max-width:320px;margin:0 auto 12px;border-radius:10px;object-fit:contain">`:''}
+function readBrand(input){
+ const f=input.files?.[0];if(!f)return;
+ if(!['image/jpeg','image/png'].includes(f.type)||f.size>8*LIMIT){toast('اختر صورة JPG أو PNG حتى 8 MB');return}
+ const fr=new FileReader();fr.onload=async()=>{
+  const im=await loadImg(fr.result);if(!im){toast('تعذر قراءة الصورة');return}
+  const c=document.createElement('canvas'),scale=Math.min(1,960/Math.max(im.width,im.height));c.width=Math.round(im.width*scale);c.height=Math.round(im.height*scale);const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(im,0,0,c.width,c.height);
+  const jpeg=c.toDataURL('image/jpeg',.83);
+  if(!safeImage(jpeg)){toast('الصورة غير صالحة');return}
+  writing(()=>{S.deliveryBrand=jpeg;save();render();toast('تم حفظ هوية إيصال التسليم على الجهاز')})
+ };fr.onerror=()=>toast('تعذر قراءة الصورة');fr.readAsDataURL(f)
+}
 /* ===== تسجيل الدفعة ===== */
 let payMethod='تحويل';
 function showPay(id,i){
@@ -565,21 +796,22 @@ function showPay(id,i){
  <label for="pDate">تاريخ الدفع</label>
  <div class="seg" style="margin-bottom:8px"><button data-act="pday" data-v="${t}" class="${d===t?'on':''}">اليوم</button><button data-act="pday" data-v="${y}" class="${d===y?'on':''}">أمس</button><button data-act="pday" data-v="" class="${d!==t&&d!==y?'on':''}">تاريخ ثاني</button></div>
  <input id="pDate" type="date" value="${d}" style="${d!==t&&d!==y?'':'display:none'}">
+ ${proofFields(r||{})}
  <button class="btn block" style="margin-top:16px" data-act="confirmpay" data-id="${id}" data-i="${i}">${r?'حفظ التعديل':'تأكيد الدفع ✓'}</button>`);
 }
 function showPaid(id,i){
- const m=mem(id),r=rec(i,id),full=allPaid(i)&&!S.paidOut[i];
+ const m=mem(id),r=rec(i,id),full=canPayout(i)&&!S.paidOut[i];
  sheet(`<div class="done-ic">✓</div><h2 style="text-align:center;margin:0">تم تسجيل الدفعة</h2>
  <div class="mute" style="text-align:center;margin-top:4px">${esc(m.name)} · ${money(r.amount)} · ${esc(r.method||'')} · إيصال رقم ${r.no}</div>
  <div class="actions" style="justify-content:center;margin-top:16px"><button class="btn" data-act="pdf" data-kind="pay" data-id="${id}" data-i="${i}">إيصال PDF</button>${waBtn(m,i,'thanks','رسالة شكر','')}</div>
  ${full?`<div class="tile" style="background:var(--gold2);margin-top:16px"><div class="grow"><div class="name">اكتمل مبلغ ${fmtM(i)} 🎉</div><div class="mute">جاهز للتسليم لـ ${esc(recipNames(i))}</div></div></div>
  <div class="actions" style="margin-top:10px;justify-content:center">${recips(i).map(rid=>waBtn(mem(rid),i,'ready','بلّغ '+esc(mem(rid).name.split(' ')[0]),'')).join('')}<button class="btn sec" data-act="out" data-i="${i}">تأكيد التسليم</button></div>`:''}
- <button class="btn icon block" style="margin-top:14px" data-act="close">تم</button>`);
+ ${proofInfo('pay',i,id,r)}<button class="btn icon block" style="margin-top:14px" data-act="close">تم</button>`);
 }
 
 /* ===== مركز التذكيرات ===== */
 function showRemind(i){
- const P=S.payments[i]||{},un=S.members.filter(m=>!P[m.id]),ready=allPaid(i)&&!S.paidOut[i];
+ const P=S.payments[i]||{},un=S.members.filter(m=>!P[m.id]),ready=canPayout(i)&&!S.paidOut[i];
  const next=un.find(m=>m.phone&&!(daysTo(parseIso(remindedOn(i,m.id)||'2000-01-01'))===0));
  sheet(`<div class="row between"><h2 style="margin:0">تذكيرات ${fmtM(i)}</h2><button class="btn icon" data-act="close" aria-label="إغلاق">✕</button></div>
  <div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap"><span class="chip ${daysTo(dueDate(i))<0?'red':'gold'}">${leftTxt(i)}</span><span class="chip gray">${S.members.length-un.length} من ${S.members.length} دفعوا</span></div>
@@ -630,7 +862,7 @@ function stepsCard(){
   [S.manager&&S.amount,'إعدادات الجمعية واسمك','set','mute'],
   S.target?[n>=S.target,`الأعضاء: ${n} من ${S.target} أسهم`,'mem',n<S.target?`باقي ${S.target-n} للاكتمال`:'']:[S.members.length>0,'إضافة الأعضاء','mem',''],
   [!!S.mgrSig,'توقيعك على الإيصالات','set',''],
-  [S.members.length&&S.members.every(m=>m.agreed),'توقيع الأعضاء على الشروط','mem',S.members.length?`${S.members.filter(m=>m.agreed).length} من ${S.members.length}`:''],
+  [S.members.length&&S.members.every(agreedCurrent),'توقيع الأعضاء على الشروط','mem',S.members.length?`${S.members.filter(agreedCurrent).length} من ${S.members.length}`:''],
   [S.schedSent,'ترتيب جدول الاستلام وإرساله','sched','']];
  const ok=L.filter(x=>x[0]).length;if(ok===L.length||started())return '';
  return `<div class="card"><div class="row between"><h2 style="margin:0">قبل ما تبدأ الجمعية</h2><span class="chip gold">${ok}/${L.length}</span></div><div class="mute">تبدأ ${fmtM(0)}</div>
@@ -641,7 +873,7 @@ function render(){
  $('#title').textContent=S.name;document.querySelector('header').style.paddingBottom=(tab==='home'&&S.members.length)?'64px':'';
  $('#sub').textContent=S.members.length?`${S.members.length} أعضاء · ${totalShares()} أسهم · السهم ${money(S.amount)} شهرياً`:'ابدأ بإضافة الأعضاء';
  $('#nav').innerHTML=NAV.map(([k,t,ic])=>`<button class="${tab===k?'on':''}" data-tab="${k}"${tab===k?' aria-current="page"':''}><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${ic}</svg>${t}</button>`).join('');
- $('#view').innerHTML=({home:vHome,pay:vPay,sched:vSched,mem:vMem,set:vSet})[tab]();
+ $('#view').innerHTML=(storageBlocked?'<div class="card warn" role="alert">'+esc(storageError)+'</div>':'')+({home:vHome,pay:vPay,sched:vSched,mem:vMem,set:vSet})[tab]();
 }
 
 function halfWarn(){return openHalf()?`<div class="card warn"><b>فيه نص سهم بدون شريك.</b><div class="mute">أضف عضو بنص سهم ثاني عشان يكتمل الشهر، أو كمّل السهم.</div></div>`:''}
@@ -654,13 +886,13 @@ function vHome(){
  const pct=pot()?Math.round(got/pot()*100):0;
  const late=lateList();
  const done=S.months.filter((_,k)=>S.paidOut[k]).length;
- const unsigned=S.members.filter(m=>!m.agreed).length;
+ const unsigned=S.members.filter(m=>!agreedCurrent(m)).length;
  return `<div class="card hero">
   <div class="row between"><div class="mute">${fmtM(i)}</div><span class="chip">الشهر ${i+1} من ${S.months.length}</span></div>
   <div class="mute" style="margin-top:14px">تم جمع</div>
   <div class="row between" style="align-items:flex-end"><div class="amt">${money(got)}</div><div class="mute" style="padding-bottom:4px">من ${money(pot())}</div></div>
   <div class="bar"><i style="width:${pct}%"></i></div>
-  <div class="row between mute" style="font-size:13px"><span>${paidN} من ${S.members.length} دفعوا</span><span class="pill">${paidN===S.members.length?'اكتمل ✓':leftTxt(i)}</span></div>
+  <div class="row between mute" style="font-size:13px"><span>${paidN} من ${S.members.length} دفعوا</span><span class="pill">${allPaid(i)?'اكتمل ✓':mismatch(i)?'راجع المبالغ':leftTxt(i)}</span></div>
   <div class="row" style="margin-top:16px;padding-top:14px;border-top:1px solid rgba(255,255,255,.1)"><div class="av">${initial(recipNames(i))}</div><div class="grow"><div class="mute" style="font-size:12px">المستلم هالشهر</div><div class="name">${esc(recipNames(i))}</div><div class="mute" style="font-size:13px">${isSplit(i)?`كل واحد ${money(pot()/2)}`:money(pot())} · ${fmtD(payoutDate(i))}</div></div>${S.paidOut[i]?'<span class="chip">تم التسليم</span>':''}</div>
   <div class="row" style="gap:8px;margin-top:16px"><button class="btn grow" data-act="gopay" data-i="${i}">تسجيل الدفعات</button>${paidN<S.members.length||(allPaid(i)&&!S.paidOut[i])?`<button class="btn" style="background:rgba(255,255,255,.14);color:#fff" data-act="remind" data-i="${i}">التذكيرات</button>`:''}</div>
  </div>${halfWarn()}${stepsCard()}
@@ -674,51 +906,57 @@ function vHome(){
 function vPay(){
  if(!S.members.length)return `<div class="card empty">أضف الأعضاء أول.<br><br><button class="btn" data-tab="mem">الأعضاء</button></div>`;
  if(payIdx===null)payIdx=curIdx();
- const i=payIdx,P=S.payments[i]||{},got=collected(i),ok=allPaid(i);
+ const i=payIdx,P=S.payments[i]||{},got=collected(i),ok=canPayout(i);
  const left=S.members.filter(m=>!P[m.id]).length;
  return `<div class="monthnav"><button class="btn icon" data-act="pm" aria-label="الشهر السابق" ${i<=0?'disabled':''}>→</button><b>${fmtM(i)}</b><button class="btn icon" data-act="pn" aria-label="الشهر التالي" ${i>=S.months.length-1?'disabled':''}>←</button></div>
  <div class="card"><div class="row between"><div><div class="mute">المستلم</div><div class="name">${esc(recipNames(i))}</div></div><div style="text-align:left"><div class="mute">المجموع</div><div class="name">${money(got)} / ${money(pot())}</div></div></div>
   <div class="bar"><i style="width:${pot()?got/pot()*100:0}%"></i></div>
   <div class="mute">الدفع من 1 إلى ${S.day} · التسليم ${fmtD(payoutDate(i))}</div>
-  <div class="row between" style="margin-top:10px"><span class="mute">${S.paidOut[i]?'تم تسليم المبلغ':ok?'اكتمل المبلغ، جاهزة للتسليم':`ما تتسلّم إلا بعد ما يدفع الكل (باقي ${left})`}</span><button class="btn sm ${S.paidOut[i]?'':'sec'}" data-act="out" data-i="${i}" ${!ok&&!S.paidOut[i]?'disabled':''}>${S.paidOut[i]?'✓ تم التسليم · الإيصال':'تأكيد التسليم'}</button></div>
+  <div class="row between" style="margin-top:10px"><span class="mute">${S.paidOut[i]?'تم تسليم المبلغ':ok?'اكتمل المبلغ، جاهزة للتسليم':allPaid(i)&&!scheduleApproved()?'اكتمل التحصيل — اعتمد الجدول قبل التسليم':openHalf()?'أكمل النصف الناقص أولاً':mismatch(i)?'راجع المبالغ: التحصيل لا يطابق المستحق':`ما تتسلّم إلا بعد ما يدفع الكل (باقي ${left})`}</span><button class="btn sm ${S.paidOut[i]?'':'sec'}" data-act="out" data-i="${i}" ${!ok&&!S.paidOut[i]?'disabled':''}>${S.paidOut[i]?'✓ تم التسليم · الإيصال':'تأكيد التسليم'}</button></div>
  </div>
  ${(()=>{const L=S.members.filter(m=>payFilter==='all'||(payFilter==='un')===!P[m.id]);return `<div class="seg">${[['all','الكل',S.members.length],['un','ما دفعوا',left],['paid','دفعوا',S.members.length-left]].map(([k,t,n])=>`<button data-act="pf" data-v="${k}" class="${payFilter===k?'on':''}">${t} · ${n}</button>`).join('')}</div>
  ${left?`<div class="row between" style="margin:-2px 4px 10px"><span class="mute" style="font-size:13px">${leftTxt(i)}</span><button class="btn wa sm" data-act="remind" data-i="${i}">تذكير اللي ما دفعوا (${left})</button></div>`:''}
  <div class="card list">${L.length?L.map(m=>{const x=P[m.id],late=isLate(i,m.id);return `<div class="item">${avatar(m)}<div class="grow"><div class="name">${esc(m.name)}</div><div class="mute">${money(due(m))} · ${shareTxt(m.shares)}</div>
   <div style="margin-top:4px">${x?`<span class="chip">✓ ${esc(x.method||'دفع')} · ${parseIso(x.date).toLocaleDateString('ar-AE-u-nu-latn',{day:'numeric',month:'short'})} · إيصال ${x.no}</span>`:late?'<span class="chip red">متأخر</span>':'<span class="chip gray">لم يدفع</span>'}${!x&&remindedOn(i,m.id)?` <span class="mute" style="font-size:12px">${remindedTxt(i,m.id)}</span>`:''}</div></div>
-  <div class="actions">${x?`<button class="btn sec sm" data-act="rcpt" data-id="${m.id}" data-i="${i}">إيصال</button>`:`<button class="btn sm" data-act="paid" data-id="${m.id}" data-i="${i}">دفع</button>`}</div></div>`}).join(''):'<div class="empty">'+(payFilter==='un'?'الكل دفع 🎉':'ما فيه دفعات للحين')+'</div>'}</div>`})()}`;
+  <div class="actions">${x?`<button class="btn sec sm" data-act="rcpt" data-id="${m.id}" data-i="${i}">إيصال</button>`:`<button class="btn sm" data-act="paid" data-id="${m.id}" data-i="${i}" ${openHalf()?'disabled':''}>دفع</button>`}</div></div>`}).join(''):'<div class="empty">'+(payFilter==='un'?'الكل دفع 🎉':'ما فيه دفعات للحين')+'</div>'}</div>`})()}`;
 }
 
+function scheduleCard(){
+ const active=scheduleApproved(),a=S.scheduleApproval;
+ return `<div class="card"><div class="row between"><h2>اعتماد الجدول</h2><span class="chip ${active?'':'gold'}">${active?'معتمد':'غير معتمد'}</span></div><div class="mute">${active?('اعتمده '+esc(a.by)+' · '+esc(sentLabel(a.at))):'اعتمد الجدول النهائي قبل تسليم أي مبلغ.'}</div><div class="actions" style="margin-top:8px">${active?`<button class="btn sec" data-act="schedreopen" ${hasFinancial()?'disabled':''}>إعادة فتح الجدول</button>`:`<button class="btn" data-act="schedapprove" ${completeStructure()?'':'disabled'}>اعتماد الجدول</button>`}</div></div>`
+}
 function vSched(){
  if(!S.months.length)return `<div class="card empty">أضف الأعضاء وأسهمهم، وبيطلع لك الجدول هنا.<br><br><button class="btn" data-tab="mem">الأعضاء</button></div>`;
  const ci=curIdx();
- return `${halfWarn()}<div class="card"><div class="mute">رتّب الاستلام ↑↓. كل شهر مبلغ الاستلام ${money(pot())}، وإذا الشهر لنصين كل واحد ياخذ ${money(pot()/2)}. التبديل بموافقة الطرفين وقبلها بأسبوع.</div>
+ return `${halfWarn()}${scheduleCard()}<div class="card"><div class="mute">رتّب الاستلام ↑↓. كل شهر مبلغ الاستلام ${money(pot())}، وإذا الشهر لنصين كل واحد ياخذ ${money(pot()/2)}. التبديل بموافقة الطرفين وقبلها بأسبوع.</div>
  ${S.members.length?`<div style="margin-top:10px"><a class="btn wa sm" target="_blank" href="https://wa.me/?text=${encodeURIComponent(schedText())}" data-act="schedsent">${S.schedSent?'✓ أرسلته · إرسال مرة ثانية':'إرسال الجدول للأعضاء'}</a></div>`:''}</div>
- <div class="card list">${S.months.map((p,i)=>{const st=S.paidOut[i]?'<span class="chip">سُلّمت</span>':i===ci?'<span class="chip gold">الحالي</span>':i<ci?'<span class="chip red">لم تُسلّم</span>':'';return `<div class="item"><div class="av ${i===ci?'cur':'c0'}">${i+1}</div><div class="grow"><div class="name">${esc(recipNames(i))}${isSplit(i)?' <span class="chip gray">نص + نص</span>':''}</div><div class="mute">${fmtM(i)} · يوم ${S.payDay} ${st}</div></div><div class="actions"><button class="btn icon sm" data-act="up" data-i="${i}" aria-label="لفوق" ${i===0||S.paidOut[i]||S.paidOut[i-1]?'disabled':''}>↑</button><button class="btn icon sm" data-act="down" data-i="${i}" aria-label="لتحت" ${i===S.months.length-1||S.paidOut[i]||S.paidOut[i+1]?'disabled':''}>↓</button></div></div>`}).join('')}</div>`;
+ <div class="card list">${S.months.map((p,i)=>{const st=S.paidOut[i]?'<span class="chip">سُلّمت</span>':i===ci?'<span class="chip gold">الحالي</span>':i<ci?'<span class="chip red">لم تُسلّم</span>':'';return `<div class="item"><div class="av ${i===ci?'cur':'c0'}">${i+1}</div><div class="grow"><div class="name">${esc(recipNames(i))}${isSplit(i)?' <span class="chip gray">نص + نص</span>':''}</div><div class="mute">${fmtM(i)} · يوم ${S.payDay} ${st}</div></div><div class="actions"><button class="btn icon sm" data-act="up" data-i="${i}" aria-label="لفوق" ${scheduleApproved()||i===0||hasOutEvidence(i)||hasOutEvidence(i-1)?'disabled':''}>↑</button><button class="btn icon sm" data-act="down" data-i="${i}" aria-label="لتحت" ${scheduleApproved()||i===S.months.length-1||hasOutEvidence(i)||hasOutEvidence(i+1)?'disabled':''}>↓</button></div></div>`}).join('')}</div>`;
 }
 function schedText(){return `جدول استلام جمعية «${S.name}» (مبلغ الاستلام ${money(pot())})\n`+S.months.map((_,i)=>`${i+1}. ${fmtM(i)}: ${recipNames(i)}${isSplit(i)?' (نص لكل واحد)':''}`).join('\n')}
 
 function vMem(){
- const n=totalShares(),pc=S.target?Math.min(100,Math.round(n/S.target*100)):0,sg=S.members.filter(m=>m.agreed).length;
+ const n=totalShares(),pc=S.target?Math.min(100,Math.round(n/S.target*100)):0,sg=S.members.filter(agreedCurrent).length;
  return `${halfWarn()}<div class="card"><div class="row between"><div><div class="mute">الأسهم</div><div class="big">${n}${S.target?` <span class="mute" style="font-size:16px">من ${S.target}</span>`:''}</div></div><div style="text-align:left"><div class="mute">وقّعوا الشروط</div><div class="big">${sg}<span class="mute" style="font-size:16px"> من ${S.members.length}</span></div></div></div>
   ${S.target?`<div class="bar"><i style="width:${pc}%"></i></div><div class="mute" style="font-size:13px">${n<S.target?`باقي ${S.target-n} للاكتمال`:n>S.target?`زايد ${n-S.target} عن المطلوب`:'اكتمل العدد ✓'}</div>`:''}
-  <div class="row" style="gap:8px;margin-top:14px"><button class="btn grow" data-act="addsheet">+ إضافة عضو</button><button class="btn sec" data-act="bulk">مجموعة</button></div></div>
+  <div class="row" style="gap:8px;margin-top:14px"><button class="btn grow" data-act="addsheet" ${hasFinancial()||scheduleApproved()?'disabled':''}>+ إضافة عضو</button><button class="btn sec" data-act="bulk" ${hasFinancial()||scheduleApproved()?'disabled':''}>مجموعة</button></div></div>
  <div class="card list">${S.members.length?S.members.map(m=>`<div class="item" style="flex-wrap:wrap">${avatar(m)}<button type="button" class="grow member-log" data-act="log" data-id="${m.id}"><span class="name">${esc(m.name)}</span><span class="mute">${money(due(m))} شهرياً · عرض السجل</span></button><button class="btn sec sm" data-act="edit" data-id="${m.id}">تعديل</button>
-  <div class="row between" style="width:100%;padding-inline-start:54px">${m.agreed?`<span class="chip">✓ وقّع ${fmtD(parseIso(m.agreed))}</span>`:'<span class="chip red">ما وقّع</span>'}<div class="row" style="gap:6px;background:#f6f4ef;border-radius:12px;padding:3px"><button class="btn icon sm" style="background:#fff" data-act="sh-" data-id="${m.id}" aria-label="نص سهم أقل" ${m.shares<=0.5||hasReceived(m.id)?'disabled':''}>−</button><b style="min-width:70px;text-align:center;font-size:14px">${shareTxt(m.shares)}</b><button class="btn icon sm" style="background:#fff" data-act="sh+" data-id="${m.id}" aria-label="نص سهم أكثر">+</button></div></div></div>`).join(''):'<div class="empty">ما فيه أعضاء للحين</div>'}</div>`;
+  <div class="row between" style="width:100%;padding-inline-start:54px">${agreedCurrent(m)?`<span class="chip">✓ وقّع ${fmtD(parseIso(m.agreed))}</span>`:m.agreed?'<span class="chip gold">يتطلب اعتماد الإصدار الجديد</span>':'<span class="chip red">ما وقّع</span>'}<div class="row" style="gap:6px;background:#f6f4ef;border-radius:12px;padding:3px"><button class="btn icon sm" style="background:#fff" data-act="sh-" data-id="${m.id}" aria-label="نص سهم أقل" ${m.shares<=0.5||hasFinancial()||scheduleApproved()?'disabled':''}>−</button><b style="min-width:70px;text-align:center;font-size:14px">${shareTxt(m.shares)}</b><button class="btn icon sm" style="background:#fff" data-act="sh+" data-id="${m.id}" aria-label="نص سهم أكثر" ${hasFinancial()||scheduleApproved()?'disabled':''}>+</button></div></div></div>`).join(''):'<div class="empty">ما فيه أعضاء للحين</div>'}</div>`;
 }
 
 function vSet(){
- return `<div class="card"><h2>إعدادات الجمعية</h2>
+ return `<div class="card"><h2>إعدادات الجمعية</h2>${hasFinancial()?'<div class="mute">المبالغ والتواريخ ثابتة بعد أول دفعة.</div>':''}
   <label for="sName">اسم الجمعية</label><input id="sName" value="${esc(S.name)}">
-  <div class="grid2"><div><label for="sAmt">قيمة السهم الشهرية (د.إ)</label><input id="sAmt" type="number" min="1" inputmode="numeric" value="${S.amount}"></div><div><label for="sStart">شهر البداية</label><input id="sStart" type="month" value="${S.start}"></div></div>
-  <div class="grid2"><div><label for="sDay">آخر يوم للدفع</label><input id="sDay" type="number" min="1" max="27" inputmode="numeric" value="${S.day}"></div><div><label for="sPay">يوم التسليم</label><input id="sPay" type="number" min="2" max="28" inputmode="numeric" value="${S.payDay}"></div></div>
+  <div class="grid2"><div><label for="sAmt">قيمة السهم الشهرية (د.إ)</label><input id="sAmt" ${hasFinancial()||scheduleApproved()?'disabled':''} type="number" min="1" step="0.02" inputmode="decimal" value="${S.amount}"></div><div><label for="sStart">شهر البداية</label><input id="sStart" ${hasFinancial()||scheduleApproved()?'disabled':''} type="month" value="${S.start}"></div></div>
+  <div class="grid2"><div><label for="sDay">آخر يوم للدفع</label><input id="sDay" ${hasFinancial()||scheduleApproved()?'disabled':''} type="number" min="1" max="27" inputmode="numeric" value="${S.day}"></div><div><label for="sPay">يوم التسليم</label><input id="sPay" ${hasFinancial()||scheduleApproved()?'disabled':''} type="number" min="2" max="28" inputmode="numeric" value="${S.payDay}"></div></div>
   <div class="grid2"><div><label for="sMgr">مسؤول الجمعية</label><input id="sMgr" value="${esc(S.manager||'')}" placeholder="اسمك"></div><div><label for="sTarget">عدد الأسهم المطلوب</label><input id="sTarget" type="number" min="1" inputmode="numeric" value="${S.target||''}"></div></div>
   <div style="margin-top:12px"><button class="btn" data-act="saveset">حفظ</button></div></div>
  <div class="card"><div class="row between"><div><h2 style="margin:0">رسائل الواتساب</h2><div class="mute">التذكير الودّي، المتأخر، تبليغ المستلم، والشكر</div></div><button class="btn sec sm" data-act="gotpl">تعديل</button></div></div>
  <div class="card"><div class="row between"><div><h2 style="margin:0">توقيعك</h2><div class="mute">ينحط على الإيصالات وملف الشروط</div></div>${S.mgrSig?`<img src="${S.mgrSig}" alt="توقيعك" style="height:44px;max-width:120px;object-fit:contain">`:''}</div><div style="margin-top:10px"><button class="btn ${S.mgrSig?'sec':''} sm" data-act="mgrsig">${S.mgrSig?'تغيير التوقيع':'إضافة توقيعك ✍'}</button></div></div>
- <div class="card"><div class="row between"><h2 style="margin:0">الشروط والأحكام</h2><button class="btn sec sm" data-act="terms">عرض</button></div><div class="mute" style="margin-top:6px">تتحدث الأرقام فيها بروحها من الإعدادات. ترسلها لكل عضو من صفحته.</div>
+ <div class="card"><div class="row between"><h2 style="margin:0">الشروط والأحكام</h2><div class="actions"><button class="btn sec sm" data-act="terms">عرض</button><button class="btn sm" data-act="termsedit">تعديل</button></div></div><div class="mute" style="margin-top:6px">تتحدث الأرقام فيها بروحها من الإعدادات. ترسلها لكل عضو من صفحته.</div>
   <div class="actions" style="justify-content:flex-start;margin-top:10px"><a class="btn wa sm" target="_blank" href="https://wa.me/?text=${encodeURIComponent(termsText())}">إرسال للقروب</a></div></div>
  ${lockCard()}
+ <div class="card"><h2>التوقيع عن بُعد</h2><div class="mute">${signingSession?'متصل في هذه الجلسة':'غير متصل — يحتاج رابط خدمة التوقيع ومفتاح المسؤول'}</div><button class="btn sec sm" data-act="signsettings">إعداد خدمة التوقيع</button></div>
+ <div class="card"><h2>هوية إيصال التسليم</h2>${brandMarkup()}<label for="deliveryBrand">صورة طلال الشامسي</label><input id="deliveryBrand" type="file" accept="image/jpeg,image/png"><div class="mute">تظهر في إيصال التسليم وملف PDF فقط، وتُحفظ على الجهاز وفي النسخة الاحتياطية.</div></div>
  <div class="card"><h2>نسخة احتياطية</h2><div class="mute">البيانات محفوظة على هالجوال بس. خذ نسخة كل فترة وارسلها لنفسك.</div>
   <div class="actions" style="justify-content:flex-start;margin-top:10px"><button class="btn sec" data-act="export">تنزيل نسخة</button><button type="button" class="btn sec" data-act="importpick">استرجاع نسخة</button><input type="file" id="imp" accept=".json,application/json" hidden></div></div>
  <div class="card"><h2>بدء جمعية جديدة</h2><div class="mute">يمسح كل الأعضاء والدفعات.</div><div style="margin-top:10px"><button class="btn red" data-act="reset">مسح كل شي</button></div></div>`;
@@ -728,7 +966,7 @@ let curSheet='';
 let sheetTrigger=null;
 const sheetChrome=()=>[document.querySelector('header'),$('#view'),$('#nav')];
 function sheet(html,kind=''){
- const modal=$('#modal'),panel=$('#sheet');
+ resetProof(); const modal=$('#modal'),panel=$('#sheet');
  if(!modal.classList.contains('open'))sheetTrigger=document.activeElement;
  curSheet=kind;panel.innerHTML=html;modal.classList.add('open');
  sheetChrome().forEach(el=>{el.inert=true});
@@ -739,6 +977,7 @@ function sheet(html,kind=''){
 function bulkPreview(){const p=$('#bulkP');if(!p)return;const L=parseBulk($('#bulkT').value);p.innerHTML=L.length?L.map(x=>`• ${esc(x.name)}${x.phone?' · '+esc(x.phone):''} · ${shareTxt(x.shares)}`).join('<br>'):''}
 document.addEventListener('input',e=>{if(e.target.id==='bulkT')bulkPreview()});
 function close(){
+ resetProof();
  const modal=$('#modal'),wasOpen=modal.classList.contains('open');
  modal.classList.remove('open');sheetChrome().forEach(el=>{el.inert=false});
  if(!wasOpen)return;
@@ -766,9 +1005,9 @@ const okSheet=t=>sheet(`<h2>${t}</h2><div class="actions"><button class="btn" da
 function showTerms(){sheet(`<div class="row between"><h2 style="margin:0">الشروط والأحكام</h2><button class="btn icon" data-act="close" aria-label="إغلاق">✕</button></div><div style="font-size:15px">${termsHtml()}</div><div class="actions noprint" style="margin-top:14px"><button class="btn sec" data-act="print">طباعة / PDF</button></div>`)}
 function showReceipt(id,i){
  const m=mem(id),r=rec(i,id);if(!m||!r)return;
- sheet(`<div class="receipt"><div class="t">إيصال دفع رقم ${r.no}</div>${receiptText(m,i).split('\n').slice(1).map(l=>`<div>${esc(l)}</div>`).join('')}</div>
+ sheet(`<div class="receipt"><div class="t">إيصال استلام المبلغ · إيصال دفع رقم ${r.no}</div>${receiptText(m,i).split('\n').slice(1).map(l=>`<div>${esc(l)}</div>`).join('')}</div>
  <div class="actions noprint"><button class="btn" data-act="pdf" data-kind="pay" data-id="${id}" data-i="${i}">ملف PDF</button>${m.phone?`<a class="btn wa" target="_blank" href="${waLink(m,receiptText(m,i))}">نص واتساب</a>`:''}</div>
- <div class="actions noprint" style="margin-top:10px;justify-content:space-between"><button class="btn red sm" data-act="unpay" data-id="${id}" data-i="${i}">إلغاء الدفعة</button><div class="row" style="gap:8px"><button class="btn sec sm" data-act="editpay" data-id="${id}" data-i="${i}">تعديل</button><button class="btn icon sm" data-act="close">إغلاق</button></div></div>`);
+ ${proofInfo('pay',i,id,r)}<div class="actions noprint" style="margin-top:10px;justify-content:space-between"><button class="btn red sm" data-act="unpay" data-id="${id}" data-i="${i}" ${hasOutEvidence(i)?'disabled':''}>إلغاء الدفعة</button><div class="row" style="gap:8px"><button class="btn sec sm" data-act="editpay" data-id="${id}" data-i="${i}">تعديل</button><button class="btn icon sm" data-act="close">إغلاق</button></div></div>`);
 }
 function showLog(id){
  const m=mem(id);if(!m)return;
@@ -783,12 +1022,14 @@ function showLog(id){
  <div class="list" style="margin-top:8px">${rows||'<div class="empty">رتّب الجدول أول</div>'}</div>`);
 }
 function showEdit(id){
- const m=mem(id),got=started();
+ const m=mem(id),got=started()||hasFinancial()||scheduleApproved();
  sheet(`<div class="row between"><h2 style="margin:0">${esc(m.name)}</h2><button class="btn icon" data-act="close" aria-label="إغلاق">✕</button></div>
  <label for="eName">الاسم</label><input id="eName" value="${esc(m.name)}"><label for="ePhone">رقم الواتساب</label><input id="ePhone" inputmode="tel" value="${esc(m.phone||'')}">
  <div class="card" style="margin-top:14px"><div class="row between"><div><b>الشروط والأحكام</b><div class="mute">${m.agreed?`وقّع ${fmtD(parseIso(m.agreed))}${m.sig?' · توقيع إلكتروني':''}`:'ما وقّع للحين'}</div></div>${m.sig?`<img src="${m.sig}" alt="توقيع ${esc(m.name)}" style="height:40px;max-width:110px;object-fit:contain">`:''}</div>
  <div class="actions" style="justify-content:flex-start;margin-top:10px">${m.agreed?`<button class="btn sm" data-act="pdf" data-kind="terms" data-id="${id}">ملف الشروط PDF</button><button class="btn sec sm" data-act="signterms" data-id="${id}">إعادة التوقيع</button><button class="btn icon sm" data-act="unagree" data-id="${id}">إلغاء التوقيع</button>`:`<button class="btn sm" data-act="signterms" data-id="${id}">توقيع العضو ✍</button>${m.phone?`<a class="btn wa sm" target="_blank" href="${waLink(m,termsText(m))}">إرسال الشروط نص</a>`:''}`}</div></div>
- <div class="actions" style="margin-top:6px;justify-content:space-between"><button class="btn red" data-act="quit" data-id="${id}" ${got?'disabled':''}>انسحاب</button><button class="btn" data-act="saveedit" data-id="${id}">حفظ</button></div>
+ <div class="card" style="margin-top:10px"><h2>الشروط المرسلة للعضو</h2><div class="mute">الإصدار الحالي ${termsVersion()} · ${agreedCurrent(m)?'معتمد':m.agreed?'توقيع سابق - يتطلب اعتماد الإصدار الجديد':'بانتظار التوقيع'}</div>${m.termsRequest?`<div class="mute">النسخة المجهزة: ${m.termsRequest.version} · ${m.termsRequest.sentAt?'سُجّل الإرسال '+esc(sentLabel(m.termsRequest.sentAt)):'لم يُسجل الإرسال'}</div>`:''}
+ <div class="actions"><button class="btn" data-act="remoteprepare" data-id="${id}">إرسال النص + رابط التوقيع</button>${m.remoteInvite?`<span class="mute">حالة الرابط: ${esc(({prepared:'قيد التجهيز',published:'بانتظار التوقيع',received:'توقيع وصل للمراجعة',accepted:'معتمد',expired:'منتهي',revoked:'ملغى',invalid:'رد غير مطابق'})[m.remoteInvite.status]||'غير معروف')}</span>${['prepared','published'].includes(m.remoteInvite.status)?`<button class="btn sec sm" data-act="remotepull" data-id="${id}">جلب التوقيع</button><button class="btn icon sm" data-act="remoterevoke" data-id="${id}">إلغاء الرابط</button>`:''}${m.remoteInvite.status==='received'?`<button class="btn sec sm" data-act="remotereview" data-id="${id}">مراجعة التوقيع المستلم</button>`:''}`:''}</div><div class="actions"><button class="btn icon sm" data-act="termsrequest" data-id="${id}">تجهيز النص يدوياً</button>${m.termsRequest?`<button class="btn sec sm" data-act="termstext" data-id="${id}">فتح النص</button><button class="btn icon sm" data-act="termsmarksent" data-id="${id}">تسجيل وقت الإرسال</button><button class="btn sec sm" data-act="termsreturn" data-id="${id}">استلام الملف الموقّع</button>`:''}${m.termsSignedProof?`<button class="btn icon sm" data-act="termsdownload" data-id="${id}">تنزيل الملف الموقّع</button>`:''}</div>${m.termsReceivedAt?`<div class="mute">تاريخ الاستلام: ${esc(sentLabel(m.termsReceivedAt))}</div>`:''}</div>
+  <div class="actions" style="margin-top:6px;justify-content:space-between"><button class="btn red" data-act="quit" data-id="${id}" ${got?'disabled':''}>انسحاب</button><button class="btn" data-act="saveedit" data-id="${id}">حفظ</button></div>
  ${got?'<div class="mute" style="margin-top:8px">الانسحاب مسموح بس قبل ما تبدأ الجمعية (الشروط، خامساً).</div>':''}`);
 }
 function showQuit(id){
@@ -799,8 +1040,14 @@ function showQuit(id){
 }
 function confirmSheet(msg,act,id=''){sheet(`<h2>متأكد؟</h2><p>${msg}</p><div class="actions"><button class="btn icon" data-act="close">إلغاء</button><button class="btn red" data-act="${act}" data-id="${id}">نعم</button></div>`)}
 
+const writeActs=new Set(['confirmpay','unpay','wa','tplsave','tplreset','bulkadd','schedapprove','schedreopen','schedsent','saveout','unout','signterms','savesig','unagree','savemgr','up','down','add','sh+','sh-','saveedit','quitsub','del','saveset','doreset','proofsave','termssave','termsrequest','termsmarksent','termsaccept','remotemarksent','remoteaccept']);
 document.addEventListener('click',e=>{
  const t=e.target.closest('[data-tab],[data-act]');if(!t||t.disabled)return;
+ const a=t.dataset.act;
+ if(writeActs.has(a))writing(()=>{if(t.isConnected)dispatch(t)});
+ else dispatch(t)
+});
+function dispatch(t){
  if(t.dataset.tab){tab=t.dataset.tab;if(tab==='pay')payIdx=null;render();scrollTo(0,0);return}
  const a=t.dataset.act,id=t.dataset.id,i=+t.dataset.i;
  switch(a){
@@ -811,9 +1058,12 @@ document.addEventListener('click',e=>{
   case 'pmethod':payMethod=t.dataset.v;t.parentNode.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b===t));return;
   case 'pday':{t.parentNode.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b===t));const d=$('#pDate');if(t.dataset.v){d.value=t.dataset.v;d.style.display='none'}else{d.style.display='';try{d.showPicker()}catch(_){d.focus()}}return}
   case 'confirmpay':{const m=mem(id),old=rec(i,id),d=$('#pDate').value||iso(new Date());
-   (S.payments[i]=S.payments[i]||{})[id]=old?{...old,date:d,method:payMethod}:{date:d,no:S.seq++,amount:due(m),method:payMethod};
+    if(old&&hasOutEvidence(i)&&(old.date!==d||old.method!==payMethod))throw Error('لا تعدّل بيانات الدفع بعد توقيع التسليم. يمكنك إرفاق الإثبات من الإيصال.');
+    if(!m||!Number.isInteger(i)||i<0||i>=S.months.length||!validDay(d)||(!old&&(!completeStructure()||hasOutEvidence(i))))throw Error('لا يمكن تسجيل الدفعة قبل اكتمال الجدول');
+    const evidence=takeProof(old||{});
+    (S.payments[i]=S.payments[i]||{})[id]=old?{...old,date:d,method:payMethod,...evidence}:{date:d,no:S.seq++,amount:due(m),method:payMethod,...evidence};
    S.lastMethod=payMethod;save();render();if(old){toast('تم التعديل ✓');showReceipt(id,i)}else showPaid(id,i);return}
-  case 'unpay':delete S.payments[i][id];if(S.paidOut[i]&&!allPaid(i)){S.paidOut[i]=false;delete S.outSig[i]}close();toast('انلغت الدفعة');break;
+  case 'unpay':{if(!rec(i,id)||hasOutEvidence(i))throw Error('لا يمكن إلغاء دفعة بعد توقيع التسليم');if(!confirm('إلغاء الدفعة مع حفظها في سجل الإلغاءات؟'))return;archive('pay',i,id,rec(i,id));delete S.payments[i][id];close();toast('انلغت الدفعة');break}
   case 'wa':{markReminded(i,id);const again=curSheet==='remind';setTimeout(()=>{render();if(again&&$('#modal').classList.contains('open'))showRemind(i)},700);return}
   case 'remind':showRemind(i);return;
   case 'gotpl':showTpl();return;
@@ -822,51 +1072,96 @@ document.addEventListener('click',e=>{
   case 'addsheet':showAdd();return;
   case 'ns+':case 'ns-':newShares=Math.min(20,Math.max(0.5,newShares+(a==='ns+'?0.5:-0.5)));$('#nsTxt').textContent=`${shareTxt(newShares)} · ${money(newShares*S.amount)}`;return;
   case 'bulk':showBulk();return;
-  case 'bulkadd':{const L=parseBulk($('#bulkT').value);if(!L.length){$('#bulkT').focus();return}L.forEach(x=>addMember(x.name,x.phone,x.shares));syncMonths();save();render();close();toast(`انضاف ${L.length} ${L.length>2&&L.length<11?'أعضاء':'عضو'} ✓`);return}
+  case 'bulkadd':{if(lockedStructure())return;const L=parseBulk($('#bulkT').value);if(!L.length){$('#bulkT').focus();return}L.forEach(x=>addMember(x.name,x.phone,x.shares));syncMonths();save();render();close();toast(`انضاف ${L.length} ${L.length>2&&L.length<11?'أعضاء':'عضو'} ✓`);return}
   case 'pickc':(async()=>{try{const L=await navigator.contacts.select(['name','tel'],{multiple:true});if(!L.length)return;if(L.length===1){$('#mName').value=(L[0].name||[''])[0];$('#mPhone').value=(L[0].tel||[''])[0];return}showBulk();$('#bulkT').value=L.map(c=>`${(c.name||[''])[0]} ${(c.tel||[''])[0]||''}`.trim()).join('\n');bulkPreview()}catch(_){}})();return;
   case 'pf':payFilter=t.dataset.v;break;
-  case 'schedsent':S.schedSent=true;save();setTimeout(render,700);return;
-  case 'out':if(S.paidOut[i]){showOutDone(i);return}if(!allPaid(i))return;showPayout(i,0);return;
-  case 'saveout':{const k=+t.dataset.k,sg=padData();if(!sg)return;const rid=recips(i)[k];(S.outSig[i]=S.outSig[i]||{})[rid]={sig:sg,date:iso(new Date())};if(k+1<recips(i).length){save();showPayout(i,k+1);return}S.paidOut[i]=true;save();render();showOutDone(i);return}
-  case 'unout':S.paidOut[i]=false;delete S.outSig[i];close();break;
+  case 'schedapprove':{if(!completeStructure()||!S.manager.trim()){toast('أكمل الأسهم وسجّل اسم مسؤول الجمعية في الإعدادات أولاً');return}if(!confirm('هل تعتمد ترتيب الاستلام والمبالغ والمواعيد الحالية؟'))return;S.scheduleApproval={key:scheduleKey(),by:S.manager.trim(),at:new Date().toISOString()};save();render();toast('تم اعتماد الجدول');return}
+   case 'schedreopen':{if(hasFinancial()||!scheduleApproved())return;if(!confirm('إعادة فتح الجدول للتعديل وإلغاء الاعتماد الحالي؟'))return;S.scheduleApproval=null;S.schedSent=false;save();render();toast('أعيد فتح الجدول');return}
+   case 'schedsent':S.schedSent=true;save();setTimeout(render,700);return;
+  case 'out':if(S.paidOut[i]){showOutDone(i);return}if(!canPayout(i)){toast('لا يمكن التسليم قبل اكتمال التحصيل واعتماد الجدول');return}{const k=recips(i).findIndex(r=>!outRec(i,r));if(k<0){toast('راجع حالة التسليم السابقة؛ جميع التواقيع موجودة لكن لم يتم الاعتماد');return}showPayout(i,k);return;}
+  case 'saveout':{const k=+t.dataset.k,rid=recips(i)[k];if(!canPayout(i)||!rid||S.paidOut[i]||outRec(i,rid))throw Error('تعذر التسليم: راجع الدفعات والجدول');const sg=padData();if(!sg)return;
+    const evidence=takeProof(),method=$('#outMethod')?.value||'تحويل';S.outSeq=S.outSeq||1;
+    (S.outSig[i]=S.outSig[i]||{})[rid]={sig:sg,date:iso(new Date()),amount:outAmt(i),no:'T-'+S.outSeq++,method,...evidence};
+    const next=recips(i).findIndex(r=>!outRec(i,r));if(next>=0){save();showPayout(i,next);return}S.paidOut[i]=true;save();render();showOutDone(i);return}
+   case 'evidence':showEvidence(t.dataset.kind,i,id);return;
+   case 'proofdownload':downloadProof(receiptRecord(t.dataset.kind,i,id));return;
+   case 'proofsave':{const kind=t.dataset.kind,r=receiptRecord(kind,i,id);if(!r)throw Error('الإيصال غير موجود');Object.assign(r,takeProof(r));save();if(kind==='pay')showReceipt(id,i);else showOutDone(i);toast('تم حفظ الإثبات');return}
+  case 'unout':{if(!confirm('إلغاء التسليم مع حفظ جميع الإيصالات والتواقيع في سجل الإلغاءات؟'))return;archive('out',i,'',{paidOut:S.paidOut[i],records:S.outSig[i]||{}});S.paidOut[i]=false;delete S.outSig[i];close();break}
   case 'pdf':makeDoc(t.dataset.kind,id,i);return;
   case 'sharepdf':sharePdf();return;
   case 'dlpdf':dlPdf();return;
   case 'padclear':{const c=$('#pad');if(c){c.getContext('2d').clearRect(0,0,c.width,c.height);c.dirty=false}return}
   case 'signterms':{const m=mem(id);if($('#eName')){m.name=$('#eName').value.trim()||m.name;m.phone=$('#ePhone').value.trim();save()}showSignTerms(id);return}
-  case 'savesig':{const sg=padData();if(!sg)return;const m=mem(id);m.sig=sg;m.agreed=iso(new Date());save();render();makeDoc('terms',id);return}
-  case 'unagree':{const m=mem(id);m.agreed='';m.sig='';save();render();showEdit(id);return}
+  case 'savesig':{const sg=padData();if(!sg)return;const m=mem(id);keepAgreement(m);m.sig=sg;m.agreed=iso(new Date());m.agreementVersion=termsVersion();m.agreementSnapshot=termsSnapshot(m);delete m.termsSignedProof;delete m.termsReceivedAt;save();render();makeDoc('terms',id);return}
+  case 'unagree':{const m=mem(id);keepAgreement(m);m.agreed='';m.sig='';delete m.termsSignedProof;delete m.termsReceivedAt;delete m.agreementSnapshot;delete m.agreementVersion;save();render();showEdit(id);return}
   case 'mgrsig':showMgrSig();return;
   case 'savemgr':{const sg=padData();if(!sg)return;S.mgrSig=sg;close();break}
   case 'rcpt':showReceipt(id,i);return;
   case 'terms':showTerms();return;
+   case 'termsedit':editTerms();return;
+   case 'signsettings':signingSettings();return;
+   case 'signconnect':signingConnect();return;
+   case 'signdisconnect':signingSession=null;close();render();toast('انقطع الاتصال');return;
+   case 'remoteprepare':remotePrepare(id);return;
+   case 'remotepull':remotePull(id);return;
+   case 'remotereview':showRemoteReview(id);return;
+   case 'remoterevoke':remoteRevoke(id);return;
+   case 'termstext':showTermsText(id);return;
+   case 'copyremote':{const f=$('#remoteText');if(!f)return;if(navigator.clipboard?.writeText)navigator.clipboard.writeText(f.value).then(()=>toast('تم النسخ')).catch(()=>{f.select();toast('حدد النص وانسخه')});else{f.select();toast('حدد النص وانسخه')}return}
+   case 'remotemarksent':{const m=mem(id);if(!m?.remoteInvite||!confirm('هل أرسلت النص والرابط للعضو فعلاً؟'))return;m.remoteInvite.sentAt=new Date().toISOString();save();showRemoteShare(id);toast('تم تسجيل وقت الإرسال');return}
+   case 'remoteaccept':{const m=mem(id),q=m?.remoteInvite;if(!q||q.status!=='received'||!q.returned||!$('#remoteVerified')?.checked)throw Error('راجع هوية العضو والتوقيع أولاً');keepAgreement(m);m.sig=q.returned.signature;m.agreed=iso(new Date(q.returned.signedAt));m.agreementVersion=q.snapshot.version;m.agreementSnapshot=q.snapshot;m.termsReceivedAt=q.returned.signedAt;delete m.termsSignedProof;q.status='accepted';q.acceptedAt=new Date().toISOString();save();render();showEdit(id);toast('تم اعتماد التوقيع وحفظه');return}
+   case 'termssave':{const L=termsSections().slice(1).map((_,j)=>[$('#termsHead'+j).value.trim(),$('#termsBody'+j).value.split(/\n+/).map(x=>x.trim()).filter(Boolean)]);
+    if(L.some(([h,l])=>!h||!l.length||h.length>120||l.some(v=>v.length>1500)))throw Error('يجب كتابة عنوان ونص لكل بند');
+    if(JSON.stringify(L)===JSON.stringify(termsSections().slice(1))){close();return}
+    if(!confirm('حفظ إصدار جديد؟ ستحتاج التواقيع السابقة إلى إعادة اعتماد.'))return;
+    for(const m of S.members)if(m.agreed&&!m.agreementSnapshot){m.agreementSnapshot={...termsSnapshot(m),legacy:true};m.agreementVersion=termsVersion()}
+    S.customTerms=L;S.termsVersion=termsVersion()+1;save();render();close();toast('تم حفظ إصدار جديد من الشروط');return}
+   case 'termsrequest':{const m=mem(id);if(!m)return;
+    const next=termsSnapshot(m),same=m.termsRequest&&JSON.stringify({...m.termsRequest.snapshot,capturedAt:null})===JSON.stringify({...next,capturedAt:null});
+    if(m.termsRequest&&!same&&!confirm('استبدال نسخة الإرسال القديمة؟ سيتم حفظها في سجل الطلبات.'))return;
+    if(m.termsRequest&&!same)(m.termsRequests=m.termsRequests||[]).push(m.termsRequest);
+    if(!same)m.termsRequest={version:termsVersion(),snapshot:next,preparedAt:new Date().toISOString()};
+    save();showTermsText(id);return}
+   case 'termsmarksent':{const m=mem(id);if(!m?.termsRequest)return;if(!confirm('هل أرسلت الملف للعضو فعلاً؟'))return;m.termsRequest.sentAt=new Date().toISOString();save();showEdit(id);return}
+   case 'termsreturn':showTermsReturn(id);return;
+   case 'termsaccept':{const m=mem(id),q=m?.termsRequest;if(!q||proofBusy||proofInvalid||!proofDraft||!validateProof(proofDraft)||!$('#termsVerified')?.checked)throw Error('اختر الملف الموقّع وراجع بياناته ثم أكد المراجعة.');
+    keepAgreement(m);m.sig='';m.agreed=iso(new Date());m.agreementVersion=q.version;m.agreementSnapshot=q.snapshot;m.termsSignedProof=proofDraft;m.termsReceivedAt=new Date().toISOString();save();render();showEdit(id);toast('تم حفظ النسخة الموقعة');return}
+   case 'termsdownload':{const m=mem(id);if(m?.termsSignedProof)downloadProof({proof:m.termsSignedProof});return}
   case 'print':try{print()}catch(_){}return;
   case 'close':close();return;
-  case 'up':case 'down':{const j=a==='up'?i-1:i+1;if(S.paidOut[i]||S.paidOut[j])return;[S.months[i],S.months[j]]=[S.months[j],S.months[i]];break}
-  case 'add':{const n=$('#mName').value.trim();if(!n){$('#mName').focus();return}
+  case 'up':case 'down':{const j=a==='up'?i-1:i+1;if(scheduleApproved()||j<0||j>=S.months.length||hasOutEvidence(i)||hasOutEvidence(j))return;[S.months[i],S.months[j]]=[S.months[j],S.months[i]];break}
+  case 'add':{if(lockedStructure())return;const n=$('#mName').value.trim();if(!n){$('#mName').focus();return}
    addMember(n,$('#mPhone').value.trim(),newShares);syncMonths();save();render();
    if(t.dataset.more){showAdd();toast(`انضاف ${n} ✓`)}else{close();toast(`انضاف ${n} ✓`)}return}
-  case 'sh+':mem(id).shares+=0.5;syncMonths();break;
-  case 'sh-':{const m=mem(id);if(m.shares>0.5&&!hasReceived(id)){m.shares-=0.5;syncMonths()}break}
+  case 'sh+':if(lockedStructure())return;mem(id).shares+=0.5;syncMonths();break;
+  case 'sh-':{if(lockedStructure())return;const m=mem(id);if(m.shares>0.5&&!hasReceived(id)){m.shares-=0.5;syncMonths()}break}
   case 'log':showLog(id);return;
   case 'edit':showEdit(id);return;
   case 'saveedit':{const m=mem(id);m.name=$('#eName').value.trim()||m.name;m.phone=$('#ePhone').value.trim();close();break}
   case 'quit':if(started())return;showQuit(id);return;
-  case 'quitsub':{const n=$('#qName').value.trim();if(!n){$('#qName').focus();return}const m=mem(id);m.name=n;m.phone=$('#qPhone').value.trim();m.agreed='';m.sig='';close();break}
+  case 'quitsub':{if(lockedStructure()||started())return;if(['prepared','published','received'].includes(mem(id)?.remoteInvite?.status)){toast('ألغ أو راجع رابط التوقيع النشط أولاً');return}const n=$('#qName').value.trim();if(!n){$('#qName').focus();return}const m=mem(id);keepAgreement(m);m.name=n;m.phone=$('#qPhone').value.trim();m.agreed='';m.sig='';delete m.termsSignedProof;delete m.termsReceivedAt;delete m.agreementSnapshot;delete m.agreementVersion;delete m.termsRequest;if(m.remoteInvite)(m.remoteHistory=m.remoteHistory||[]).push(m.remoteInvite);delete m.remoteInvite;close();break}
   case 'quitno':confirmSheet(`بينشال ${esc(mem(id).name)} وتنقص أسهم الجمعية، وتقصر مدتها. دفعاته السابقة تبقى في النسخة الاحتياطية بس.`,'del',id);return;
-  case 'del':S.members=S.members.filter(m=>m.id!==id);for(const k in S.payments)delete S.payments[k][id];syncMonths();close();break;
-  case 'saveset':S.name=$('#sName').value.trim()||'جمعيتي';S.amount=Math.max(1,+$('#sAmt').value||1);S.day=Math.min(27,Math.max(1,+$('#sDay').value||5));S.payDay=Math.min(28,Math.max(S.day+1,+$('#sPay').value||S.day+1));S.manager=$('#sMgr').value.trim();S.target=Math.max(0,Math.round(+$('#sTarget').value||0));if($('#sStart').value)S.start=$('#sStart').value;save();render();toast('تم الحفظ ✓');return;
+  case 'del':if(lockedStructure()||started())return;if(['prepared','published','received'].includes(mem(id)?.remoteInvite?.status)){toast('ألغ أو راجع رابط التوقيع النشط أولاً');return}(S.memberArchive=S.memberArchive||[]).push({member:JSON.parse(JSON.stringify(mem(id))),at:new Date().toISOString()});S.members=S.members.filter(m=>m.id!==id);for(const k in S.payments)delete S.payments[k][id];syncMonths();close();break;
+  case 'saveset':{const amount=+$('#sAmt').value,day=+$('#sDay').value,payDay=+$('#sPay').value,start=$('#sStart').value;
+    if(!hasFinancial()&&!scheduleApproved()){if(!finiteMoney(amount)||amount<1||cents(amount)%2!==0||!Number.isInteger(day)||day<1||day>27||!Number.isInteger(payDay)||payDay<=day||payDay>28||!validMonth(start))throw Error('تحقق من قيمة السهم والمواعيد؛ يجب أن يقبل المبلغ القسمة على نصف سهم بالفلس.');Object.assign(S,{amount,day,payDay,start})}
+    S.name=$('#sName').value.trim()||'جمعيتي';S.manager=$('#sMgr').value.trim();S.target=Math.max(0,Math.round(+$('#sTarget').value||0));save();render();toast('تم الحفظ ✓');return}
   case 'importpick':$('#imp').click();return;
-  case 'export':{const b=new Blob([JSON.stringify(S,null,1)],{type:'application/json'});const u=URL.createObjectURL(b);const l=document.createElement('a');l.href=u;l.download=`jamiya-${iso(new Date())}.json`;document.body.appendChild(l);l.click();l.remove();setTimeout(()=>URL.revokeObjectURL(u),2000);return}
+  case 'export':{const b=new Blob([(storageBlocked&&baseRaw!==null?baseRaw:JSON.stringify(S,null,1))],{type:'application/json'});const u=URL.createObjectURL(b);const l=document.createElement('a');l.href=u;l.download=`jamiya-${iso(new Date())}.json`;document.body.appendChild(l);l.click();l.remove();setTimeout(()=>URL.revokeObjectURL(u),2000);return}
   case 'reset':confirmSheet('بينمسح كل الأعضاء والدفعات والجدول. خذ نسخة احتياطية أول.','doreset');return;
   case 'doreset':S=blank();close();break;
   default:return;
  }
  save();render();
-});
+}
 document.addEventListener('change',e=>{
- if(e.target.id!=='imp'||!e.target.files[0])return;
- const fr=new FileReader();fr.onload=()=>{try{const d=JSON.parse(fr.result);if(!Array.isArray(d.members))throw 0;S=Object.assign(blank(),d);if(Array.isArray(S.order)){S.months=S.order.map(x=>[x,x]);delete S.order}syncMonths();save();render();okSheet('تم الاسترجاع ✓')}catch(_){okSheet('الملف مو صحيح')}};fr.readAsText(e.target.files[0]);
+ const input=e.target;if(input.id==='proofFile'){readProof(input);return}if(input.id==='deliveryBrand'){readBrand(input);return}
+ if(input.id!=='imp'||!input.files[0])return;
+ if(input.files[0].size>12*LIMIT){okSheet('ملف النسخة كبير جداً؛ لم تتغير البيانات');return}
+ const fr=new FileReader();fr.onerror=()=>okSheet('تعذر قراءة النسخة');
+ fr.onload=()=>{let imported;try{imported=normalizeData(JSON.parse(fr.result))}catch(_){okSheet('الملف مو صحيح — لم تتغير البيانات');return}
+  if((storageBlocked||S.members.length||hasFinancial())&&!confirm('هل لديك نسخة احتياطية من البيانات الحالية؟ الاسترجاع يستبدلها.'))return;
+  writing(()=>{S=imported;if(!hasFinancial())syncMonths();const oldIdx=payIdx;try{payIdx=null;vHome();vPay();vSched();vMem();vSet()}finally{payIdx=oldIdx}save();storageBlocked=false;storageError='';render();okSheet('تم الاسترجاع ✓')},{recover:true})
+ };fr.readAsText(input.files[0]);
 });
 /* ===== قفل التطبيق: رمز دخول + Face ID ===== */
 const LKEY='jamiya-lock',RELOCK=2*60*1000;
@@ -913,7 +1208,7 @@ async function pinDone(){
  else if(PIN.mode==='off'){LK=null;saveLK();close();render();toast('انلغى القفل 🔓')}
  else if(PIN.mode==='change'){PIN.mode='set1';pinUI('الرمز الجديد','اختر رمز من 4 أرقام')}
 }
-function lockNow(){if(!LK?.h)return;document.body.classList.remove('cover');document.body.classList.add('locked');close();PIN={...PIN,buf:'',mode:'unlock',el:$('#lockBox')};pinUI('','أدخل رمز الدخول');}
+function lockNow(){if(!LK?.h)return;signingSession=null;document.body.classList.remove('cover');document.body.classList.add('locked');close();PIN={...PIN,buf:'',mode:'unlock',el:$('#lockBox')};pinUI('','أدخل رمز الدخول');}
 function unlock(){document.body.classList.remove('locked','cover');PIN.el=null;lastSeen=Date.now()}
 async function tryBio(){if(!LK?.cred)return;if(await bioCheck())unlock();}
 function pinSheet(mode,title,sub){PIN={...PIN,buf:'',mode,first:''};sheet(`<div class="row between"><h2 style="margin:0">قفل التطبيق</h2><button class="btn icon" data-act="close" aria-label="إغلاق">✕</button></div><div class="pinbox" id="pinSheet"></div>`);PIN.el=$('#pinSheet');pinUI(title,sub)}
@@ -942,7 +1237,8 @@ document.addEventListener('click',async e=>{
 });
 document.addEventListener('keydown',e=>{if(!PIN.el||!document.contains(PIN.el))return;if(/^\d$/.test(e.key)&&PIN.buf.length<4){PIN.buf+=e.key;dotsOnly();if(PIN.buf.length===4)setTimeout(pinDone,120)}else if(e.key==='Backspace'){PIN.buf=PIN.buf.slice(0,-1);dotsOnly()}});
 
-syncMonths();save();render();
+if(!storageBlocked&&!hasFinancial())syncMonths();render();
+if(baseRaw===null&&!storageBlocked&&!LK?.h)writing(()=>save());
 if(LK?.h){lockNow();tryBio()}
 if('serviceWorker' in navigator&&location.protocol==='https:'){navigator.serviceWorker.register('sw.js').catch(()=>{})}
 </script>

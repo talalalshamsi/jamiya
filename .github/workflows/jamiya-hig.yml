@@ -18,7 +18,7 @@ jobs:
         with:
           node-version: '22'
       - run: npm install --no-save --no-package-lock jsdom@27.4.0
-      - run: node --test tests/jamiya-hig.test.cjs tests/jamiya-dom.cjs
+      - run: node --test tests/jamiya-hig.test.cjs tests/jamiya-dom.cjs tests/jamiya-finance.test.cjs tests/jamiya-signing.test.mjs
   browser:
     runs-on: ubuntu-latest
     strategy:
@@ -33,3 +33,4 @@ jobs:
       - run: npm install --no-save --no-package-lock playwright@1.62.1
       - run: npx playwright install --with-deps ${{ matrix.engine }}
       - run: node tests/jamiya-browser.cjs ${{ matrix.engine }}
+      - run: node tests/jamiya-sign-browser.mjs ${{ matrix.engine }}

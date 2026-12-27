@@ -1,0 +1,82 @@
+import {pageHtml,pageJS} from './page.mjs';
+const tokenRE=/^[A-Za-z0-9_-]{43}$/,idRE=/^[A-Za-z0-9_-]{22}$/,hexRE=/^[0-9a-f]{64}$/;
+const INVITE_TTL=7*86400000, RETENTION=30*86400000, MAX_BODY=420000;
+const te=new TextEncoder();
+const headers={'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Permissions-Policy':'camera=(), microphone=(), geolocation=()','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"};
+const hash=async s=>new Uint8Array(await crypto.subtle.digest('SHA-256',te.encode(s)));
+const hex=bytes=>Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
+function equal(a,b){if(a.length!==b.length)return false;if(typeof crypto.subtle.timingSafeEqual==='function')return crypto.subtle.timingSafeEqual(a,b);let d=0;for(let i=0;i<a.length;i++)d|=a[i]^b[i];return d===0}
+const sealed=(v,max)=>typeof v==='string'&&v.length<=max&&/^[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{24,}$/.test(v);
+class HttpError extends Error{constructor(status,message){super(message);this.status=status}}
+function fail(status,msg){throw new HttpError(status,msg)}
+function json(o,status,origin){return new Response(JSON.stringify(o),{status,headers:{...headers,'Content-Type':'application/json; charset=utf-8',...(origin?{'Access-Control-Allow-Origin':origin,'Vary':'Origin'}:{})}})}
+async function read(req){
+ if(!req.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail(415,'نوع الطلب غير صالح');
+ const len=req.headers.get('content-length');if(len&&Number(len)>MAX_BODY)fail(413,'الطلب كبير جداً');
+ const reader=req.body?.getReader();if(!reader)fail(400,'طلب فارغ');
+ let size=0;const parts=[];
+ try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>MAX_BODY){await reader.cancel();fail(413,'الطلب كبير جداً')}parts.push(value)}}finally{reader.releaseLock()}
+ const bytes=new Uint8Array(size);let offset=0;for(const p of parts){bytes.set(p,offset);offset+=p.length}
+ let o;try{o=JSON.parse(new TextDecoder().decode(bytes))}catch(_){fail(400,'طلب غير صالح')}
+ if(!o||typeof o!=='object'||Array.isArray(o))fail(400,'طلب غير صالح');return o
+}
+async function ownerAuth(req,env){
+ if(!tokenRE.test(env.OWNER_KEY||''))fail(503,'خدمة التوقيع غير مهيأة');
+ const v=req.headers.get('Authorization')||'',key=v.startsWith('Bearer ')?v.slice(7):'';
+ if(!tokenRE.test(key)||!equal(await hash(key),await hash(env.OWNER_KEY)))fail(401,'الدخول غير مصرح');
+}
+const first=(env,sql,...args)=>env.DB.prepare(sql).bind(...args).first();
+const run=(env,sql,...args)=>env.DB.prepare(sql).bind(...args).run();
+const unavailable=()=>fail(404,'الدعوة غير متاحة أو منتهية');
+export default {async fetch(req,env){
+ const url=new URL(req.url),path=url.pathname,origin=req.headers.get('Origin'),owner=path.startsWith('/api/owner/'),member=path.startsWith('/api/member/');
+ const allowed=owner&&origin===env.APP_ORIGIN?origin:member&&origin===url.origin?origin:null;
+ try{
+  if(req.method==='GET'&&(path==='/sign'||path==='/sign.js'))return new Response(path==='/sign'?pageHtml:pageJS,{headers:{...headers,'Content-Type':path==='/sign'?'text/html; charset=utf-8':'application/javascript; charset=utf-8'}});
+  if(!owner&&!member)fail(404,'المسار غير موجود');
+  // Exact owner origin, same-origin member page. No cookies; no wildcard CORS.
+  if(!allowed)fail(403,'المصدر غير مصرح');
+  if(req.method==='OPTIONS')return new Response(null,{status:204,headers:{...headers,'Access-Control-Allow-Origin':allowed,'Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'Content-Type, Authorization','Access-Control-Max-Age':'600','Vary':'Origin'}});
+  if(req.method!=='POST')fail(405,'طريقة الطلب غير مسموحة');
+  if(owner)await ownerAuth(req,env);
+  if(!env.DB)fail(503,'خدمة التوقيع غير مهيأة');
+  const b=await read(req),now=Date.now();
+  if(path==='/api/owner/check'){await first(env,'SELECT id FROM jamiya_signatures LIMIT 1');return json({ok:true},200,allowed)}
+  if(!idRE.test(b.id||''))fail(400,'معرف غير صالح');
+  if(path==='/api/owner/create'){
+   if(!hexRE.test(b.tokenHash||'')||!sealed(b.cipher,90000))fail(400,'دعوة غير صالحة');
+   await run(env,'INSERT INTO jamiya_signatures (id,token_hash,invite_cipher,created_at,expires_at) VALUES (?,?,?,?,?) ON CONFLICT(id) DO NOTHING',b.id,b.tokenHash,b.cipher,now,now+INVITE_TTL);
+   const row=await first(env,'SELECT token_hash,invite_cipher,expires_at,revoked_at FROM jamiya_signatures WHERE id=?',b.id);
+   if(!row||row.token_hash!==b.tokenHash||row.invite_cipher!==b.cipher||row.revoked_at||row.expires_at<=now)fail(409,'الدعوة موجودة أو منتهية؛ لا تغيير في البيانات');
+   return json({id:b.id,expiresAt:row.expires_at},200,allowed)
+  }
+  if(path==='/api/owner/status'){
+   const r=await first(env,'SELECT signed_at,response_cipher,revoked_at,expires_at FROM jamiya_signatures WHERE id=?',b.id);if(!r)unavailable();
+   return json({status:r.revoked_at?'revoked':r.signed_at?'signed':r.expires_at<=now?'expired':'pending',signedAt:r.signed_at,response:r.signed_at?r.response_cipher:null,expiresAt:r.expires_at},200,allowed)
+  }
+  if(path==='/api/owner/revoke'){
+   const r=await run(env,'UPDATE jamiya_signatures SET revoked_at=? WHERE id=? AND signed_at IS NULL AND revoked_at IS NULL',now,b.id);
+   if(r.meta.changes!==1){const old=await first(env,'SELECT signed_at,revoked_at FROM jamiya_signatures WHERE id=?',b.id);if(old?.signed_at)fail(409,'لا يمكن إلغاء دعوة موقعة؛ اجلب التوقيع أولاً');}
+   return json({status:'revoked'},200,allowed)
+  }
+  if(path==='/api/owner/delete'){
+   // Only the owner explicitly confirms local archival or expired unsigned requests.
+   if(b.confirm!==true)fail(400,'يلزم تأكيد الحذف');
+   const r=await run(env,'DELETE FROM jamiya_signatures WHERE id=? AND (signed_at IS NOT NULL OR revoked_at IS NOT NULL OR expires_at<=?)',b.id,now);
+   if(r.meta.changes!==1)fail(409,'لا يمكن حذف دعوة نشطة');
+   return json({status:'deleted'},200,allowed)
+  }
+  if(path!=='/api/member/read'&&path!=='/api/member/sign')fail(404,'المسار غير موجود');
+  if(!tokenRE.test(b.token||''))unavailable();
+  const h=hex(await hash(b.token));
+  if(path==='/api/member/read'){
+   const r=await first(env,'SELECT invite_cipher,expires_at,revoked_at,signed_at FROM jamiya_signatures WHERE id=? AND token_hash=?',b.id,h);
+   if(!r||r.revoked_at||r.expires_at<=now)unavailable();
+   return json(r.signed_at?{signed:true}:{signed:false,cipher:r.invite_cipher,expiresAt:r.expires_at},200,allowed)
+  }
+  if(!sealed(b.cipher,350000))fail(400,'التوقيع غير صالح أو كبير جداً');
+  const result=await run(env,'UPDATE jamiya_signatures SET response_cipher=?,signed_at=? WHERE id=? AND token_hash=? AND signed_at IS NULL AND revoked_at IS NULL AND expires_at>?',b.cipher,now,b.id,h,now);
+  if(result.meta.changes!==1){const row=await first(env,'SELECT signed_at,revoked_at,expires_at,response_cipher FROM jamiya_signatures WHERE id=? AND token_hash=?',b.id,h);if(row?.signed_at&&!row.revoked_at&&row.response_cipher===b.cipher)return json({accepted:true,signedAt:row.signed_at},200,allowed);unavailable()}
+  return json({accepted:true,signedAt:now},200,allowed)
+ }catch(e){return json({message:e instanceof HttpError?e.message:'تعذرت خدمة التوقيع، حاول لاحقاً'},e instanceof HttpError?e.status:500,allowed)}
+}};

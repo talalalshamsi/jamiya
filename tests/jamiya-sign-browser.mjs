@@ -1,0 +1,37 @@
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import {Readable} from 'node:stream';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync} from 'node:fs';
+import {randomBytes,createHash,webcrypto} from 'node:crypto';
+import {chromium,webkit} from 'playwright';
+import worker from '../signing/worker.mjs';
+const engine=process.argv[2]||'chromium',db=new DatabaseSync(':memory:');
+db.exec(readFileSync(new URL('../signing/migrations/0001_signatures.sql',import.meta.url),'utf8'));
+const env={OWNER_KEY:randomBytes(32).toString('base64url'),DB:{prepare(sql){return {bind(...args){const s=db.prepare(sql);return {first:async()=>s.get(...args)||null,run:async()=>({meta:{changes:Number(s.run(...args).changes)}})}}}}}};
+let origin;
+const server=http.createServer(async(req,res)=>{
+ try{const body=req.method==='GET'||req.method==='HEAD'?undefined:Readable.toWeb(req);const r=await worker.fetch(new Request(origin+req.url,{method:req.method,headers:req.headers,...(body?{body,duplex:'half'}:{})}),env);res.writeHead(r.status,Object.fromEntries(r.headers));res.end(Buffer.from(await r.arrayBuffer()))}catch(e){res.writeHead(500).end('error')}
+});
+const enc=new TextEncoder(),key=randomBytes(32),id=randomBytes(16).toString('base64url'),token=randomBytes(32).toString('base64url');
+const digest=createHash('sha256').update('synthetic terms').digest('hex'),member='عضو تجريبي';
+const k=await webcrypto.subtle.importKey('raw',key,'AES-GCM',false,['encrypt','decrypt']);
+const iv=randomBytes(12),cipher=iv.toString('base64url')+'.'+Buffer.from(await webcrypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:enc.encode('jamiya:invite:'+id)},k,enc.encode(JSON.stringify({member,version:1,digest,text:'شروط تجريبية فقط'})))).toString('base64url');
+let browser;
+try{
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));origin='http://127.0.0.1:'+server.address().port;env.APP_ORIGIN=origin;
+ const call=(name,body)=>worker.fetch(new Request(origin+'/api/owner/'+name,{method:'POST',headers:{Origin:origin,Authorization:'Bearer '+env.OWNER_KEY,'Content-Type':'application/json'},body:JSON.stringify(body)}),env);
+ assert.equal((await call('create',{id,tokenHash:createHash('sha256').update(token).digest('hex'),cipher})).status,200);
+ browser=await ({chromium,webkit}[engine]).launch();const ctx=await browser.newContext({viewport:{width:390,height:844},hasTouch:true});const page=await ctx.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
+ const url=origin+'/sign#'+new URLSearchParams({id,t:token,k:key.toString('base64url')});
+ await page.goto(url);await page.locator('#form').waitFor({state:'visible'});assert.match(await page.locator('#terms').innerText(),/شروط تجريبية/);
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);console.log('PASS mobile text invitation and no overflow');
+ await page.locator('#submit').click();assert.match(await page.locator('#status').innerText(),/وقّع أولاً/);console.log('PASS consent and signature required');
+ await page.locator('#name').fill(member);await page.locator('#agree').check();await page.locator('#pad').scrollIntoViewIfNeeded();const box=await page.locator('#pad').boundingBox();
+ await page.mouse.move(box.x+25,box.y+30);await page.mouse.down();await page.mouse.move(box.x+100,box.y+60,{steps:8});await page.mouse.move(box.x+180,box.y+20,{steps:8});await page.mouse.up();
+ await page.locator('#submit').click();await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('تم استلام توقيعك'));console.log('PASS actual canvas signature and encrypted submission');
+ const r=await (await call('status',{id})).json();assert.equal(r.status,'signed');const [i,c]=r.response.split('.').map(s=>Buffer.from(s,'base64url'));
+ const signed=JSON.parse(new TextDecoder().decode(await webcrypto.subtle.decrypt({name:'AES-GCM',iv:i,additionalData:enc.encode('jamiya:signature:'+id)},k,c)));assert.equal(signed.name,member);assert.equal(signed.digest,digest);assert.equal(signed.consent,true);assert.match(signed.signature,/^data:image\/png;base64,/);console.log('PASS owner retrieves matching signed record');
+ await page.reload();await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('مسبقاً'));assert.equal(await page.locator('#form').isVisible(),false);console.log('PASS invitation is single-use');
+ assert.deepEqual(errors,[]);console.log(engine+' signing 5 PASS');await ctx.close()
+}finally{await browser?.close();server.closeAllConnections?.();await new Promise(r=>server.close(r));db.close()}

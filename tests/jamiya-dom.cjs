@@ -6,7 +6,7 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
 function make(seed,lock){
  const errors=[],exports=[],vc=new VirtualConsole();vc.on('jsdomError',e=>errors.push(e.message));
  const dom=new JSDOM(html,{url:'https://synthetic.example/jamiya/',runScripts:'dangerously',pretendToBeVisual:true,virtualConsole:vc,beforeParse(w){
-  w.scrollTo=()=>{};Object.defineProperty(w,'crypto',{value:crypto.webcrypto});w.TextEncoder=TextEncoder;
+  w.scrollTo=()=>{};Object.defineProperty(w.navigator,'locks',{value:{request:(name,opts,fn)=>Promise.resolve(fn())}});w.confirm=()=>true;Object.defineProperty(w,'crypto',{value:crypto.webcrypto});w.TextEncoder=TextEncoder;
   w.URL.createObjectURL=b=>{exports.push(b);return 'blob:synthetic'};w.URL.revokeObjectURL=()=>{};
   const anchorClick=w.HTMLAnchorElement.prototype.click;w.HTMLAnchorElement.prototype.click=function(){if(this.download)return;anchorClick.call(this)};
   if(seed)w.localStorage.setItem(KEY,JSON.stringify(seed));if(lock)w.localStorage.setItem('jamiya-lock',JSON.stringify(lock));
@@ -52,7 +52,7 @@ test('actual app: navigation, add/full and half shares, payment, receipt edit, b
 });
 test('existing synthetic PIN lock still hides the app and unlocks with correct PIN without modifying data',async()=>{
  const salt=Buffer.from('synthetic-salt-01'),pin='2468',h=crypto.pbkdf2Sync(pin,salt,150000,32,'sha256').toString('base64');
- const a=make(null,{h,salt:salt.toString('base64'),cred:''});
+ const first=make();const seed=first.state();first.close();const a=make(seed,{h,salt:salt.toString('base64'),cred:''});
  try{
   const before=a.state(),lockBefore=a.w.localStorage.getItem('jamiya-lock');
   assert.ok(a.d.body.classList.contains('locked'));

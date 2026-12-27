@@ -1,7 +1,8 @@
 // Real Chromium / WebKit, local HTTP server and synthetic records only.
 const assert=require('node:assert/strict'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),{chromium,webkit}=require('playwright');
 const root=path.resolve(__dirname,'..'),engine=process.argv[2]||'chromium',type={html:'text/html; charset=utf-8',js:'application/javascript',json:'application/json',svg:'image/svg+xml',woff2:'font/woff2'};
-const server=http.createServer((req,res)=>{const p=path.resolve(root,'.'+new URL(req.url,'http://localhost').pathname);if(p!==root&&!p.startsWith(root+path.sep)){res.writeHead(403).end();return}const f=p===root?path.join(root,'index.html'):p;try{res.setHeader('Content-Type',type[path.extname(f).slice(1)]||'application/octet-stream');res.end(fs.readFileSync(f))}catch(_){res.writeHead(404).end()}});
+let networkDown=false;
+const server=http.createServer((req,res)=>{if(networkDown){req.socket.destroy();return}const p=path.resolve(root,'.'+new URL(req.url,'http://localhost').pathname);if(p!==root&&!p.startsWith(root+path.sep)){res.writeHead(403).end();return}const f=p===root?path.join(root,'index.html'):p;try{res.setHeader('Content-Type',type[path.extname(f).slice(1)]||'application/octet-stream');res.end(fs.readFileSync(f))}catch(_){res.writeHead(404).end()}});
 let checks=0;const pass=msg=>{checks++;console.log('PASS',msg)};
 (async()=>{
  await new Promise(r=>server.listen(0,'127.0.0.1',r));const url='http://127.0.0.1:'+server.address().port+'/';
@@ -47,7 +48,9 @@ let checks=0;const pass=msg=>{checks++;console.log('PASS',msg)};
   // Localhost is a secure context; manually register the exact worker because UI checks HTTPS.
   await page.evaluate(async()=>{await navigator.serviceWorker.register('./sw.js');await navigator.serviceWorker.ready});
   await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
-  await context.setOffline(true);await page.reload({waitUntil:'domcontentloaded'});
+  // Cut the local server's network responses instead of using WebKit's offline emulation,
+  // which produced an internal navigation error even with an active service worker.
+  networkDown=true;await page.reload({waitUntil:'domcontentloaded'});
   assert.deepEqual(await state(),s1);pass('service worker cached shell loads offline, records preserved');
   assert.deepEqual(errors,[]);pass('no browser script errors');
   console.log(engine+' '+checks+' PASS');

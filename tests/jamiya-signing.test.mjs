@@ -11,9 +11,9 @@ const token=()=>randomBytes(32).toString('base64url'),id=()=>randomBytes(16).toS
 const schema=readFileSync(new URL('../signing/migrations/0001_signatures.sql',import.meta.url),'utf8');
 function setup(){
  const db=new DatabaseSync(':memory:');db.exec(schema);
- const env={APP_ORIGIN:app,OWNER_KEY:token(),DB:{prepare(sql){return {bind(...args){const s=db.prepare(sql);return {first:async()=>s.get(...args)||null,run:async()=>({meta:{changes:Number(s.run(...args).changes)}})}}}}}};
+ const env={APP_ORIGIN:app,SIGNING_ORIGIN:host,OWNER_KEY:token(),RATE_SECRET:token(),RATE_LIMITER:{limit:async()=>({success:true})},DB:{prepare(sql){return {bind(...args){const s=db.prepare(sql);return {first:async()=>s.get(...args)||null,run:async()=>({meta:{changes:Number(s.run(...args).changes)}})}}}}}};
  async function post(path,body,{origin=path.startsWith('owner/')?app:host,key=env.OWNER_KEY}={}){
-  const headers={'Origin':origin,'Content-Type':'application/json'};if(key)headers.Authorization='Bearer '+key;
+  const headers={'Origin':origin,'Content-Type':'application/json','CF-Connecting-IP':'192.0.2.1'};if(key)headers.Authorization='Bearer '+key;
   const res=await worker.fetch(new Request(host+'/api/'+path,{method:'POST',headers,body:JSON.stringify(body)}),env);
   return {status:res.status,body:await res.json(),headers:res.headers}
  }
@@ -71,3 +71,10 @@ test('encryption binds response to invitation identity and version data',async()
  const t=setup();try{const q=await invite(t),r=await invite(t);const a=await seal(q.key,'signature',q.id,{version:1,digest:q.terms.digest});await assert.rejects(open(q.key,'signature',r.id,a));await assert.rejects(open(r.key,'signature',q.id,a));await assert.rejects(open(q.key,'invite',q.id,a));
  }finally{t.close()}
 });
+
+test('pinned origin and missing limiter fail closed; rate keys are pseudonymous and over-limit requests do not reach D1',async()=>{const t=setup();try{
+ const seen=[];t.env.RATE_LIMITER={limit:async({key})=>{seen.push(key);return {success:false}}};const r=await t.post('owner/check',{});assert.equal(r.status,429);assert.equal(r.headers.get('retry-after'),'60');assert.match(seen[0],/^jamiya-owner:[0-9a-f]{64}$/);assert.ok(!seen[0].includes('192.0.2.1'));assert.ok(!seen[0].includes(t.env.OWNER_KEY));
+ delete t.env.RATE_LIMITER;assert.equal((await t.post('owner/check',{})).status,503);t.env.RATE_LIMITER={limit:async()=>({success:true})};
+ assert.equal((await worker.fetch(new Request('https://wrong.synthetic.example/sign'),t.env)).status,403);t.env.APP_ORIGIN=host;assert.equal((await t.post('owner/check',{})).status,503);
+ }finally{t.close()}});
+test('closed server record cleanup is explicit, idempotent, never removes an active invite',async()=>{const t=setup();try{const q=await invite(t);assert.equal((await t.post('owner/delete',{id:q.id,confirm:true})).status,409);assert.equal((await t.post('owner/revoke',{id:q.id})).status,200);assert.equal((await t.post('owner/delete',{id:q.id,confirm:true})).status,200);assert.equal((await t.post('owner/delete',{id:q.id,confirm:true})).status,200);assert.equal(t.db.prepare('SELECT count(*) n FROM jamiya_signatures').get().n,0)}finally{t.close()}});

@@ -8,7 +8,7 @@ import {chromium,webkit} from 'playwright';
 import worker from '../signing/worker.mjs';
 const engine=process.argv[2]||'chromium',db=new DatabaseSync(':memory:');
 db.exec(readFileSync(new URL('../signing/migrations/0001_signatures.sql',import.meta.url),'utf8'));
-const env={OWNER_KEY:randomBytes(32).toString('base64url'),DB:{prepare(sql){return {bind(...args){const s=db.prepare(sql);return {first:async()=>s.get(...args)||null,run:async()=>({meta:{changes:Number(s.run(...args).changes)}})}}}}}};
+const env={LOCAL_TEST:'1',RATE_SECRET:randomBytes(32).toString('base64url'),RATE_LIMITER:{limit:async()=>({success:true})},OWNER_KEY:randomBytes(32).toString('base64url'),DB:{prepare(sql){return {bind(...args){const s=db.prepare(sql);return {first:async()=>s.get(...args)||null,run:async()=>({meta:{changes:Number(s.run(...args).changes)}})}}}}}};
 let origin;
 const server=http.createServer(async(req,res)=>{
  try{const body=req.method==='GET'||req.method==='HEAD'?undefined:Readable.toWeb(req);const r=await worker.fetch(new Request(origin+req.url,{method:req.method,headers:req.headers,...(body?{body,duplex:'half'}:{})}),env);res.writeHead(r.status,Object.fromEntries(r.headers));res.end(Buffer.from(await r.arrayBuffer()))}catch(e){res.writeHead(500).end('error')}
@@ -19,8 +19,8 @@ const k=await webcrypto.subtle.importKey('raw',key,'AES-GCM',false,['encrypt','d
 const iv=randomBytes(12),cipher=iv.toString('base64url')+'.'+Buffer.from(await webcrypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:enc.encode('jamiya:invite:'+id)},k,enc.encode(JSON.stringify({member,version:1,digest,text:'شروط تجريبية فقط'})))).toString('base64url');
 let browser;
 try{
- await new Promise(r=>server.listen(0,'127.0.0.1',r));origin='http://127.0.0.1:'+server.address().port;env.APP_ORIGIN=origin;
- const call=(name,body)=>worker.fetch(new Request(origin+'/api/owner/'+name,{method:'POST',headers:{Origin:origin,Authorization:'Bearer '+env.OWNER_KEY,'Content-Type':'application/json'},body:JSON.stringify(body)}),env);
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));origin='http://127.0.0.1:'+server.address().port;env.APP_ORIGIN='https://owner.synthetic.example';env.SIGNING_ORIGIN=origin;
+ const call=(name,body)=>worker.fetch(new Request(origin+'/api/owner/'+name,{method:'POST',headers:{Origin:env.APP_ORIGIN,Authorization:'Bearer '+env.OWNER_KEY,'Content-Type':'application/json'},body:JSON.stringify(body)}),env);
  assert.equal((await call('create',{id,tokenHash:createHash('sha256').update(token).digest('hex'),cipher})).status,200);
  browser=await ({chromium,webkit}[engine]).launch(engine==='chromium'&&process.env.JAMIYA_CHROMIUM_PATH?{executablePath:process.env.JAMIYA_CHROMIUM_PATH}:{});const ctx=await browser.newContext({viewport:{width:390,height:844},hasTouch:true});const page=await ctx.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
  const url=origin+'/sign#'+new URLSearchParams({id,t:challenge});

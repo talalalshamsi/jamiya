@@ -1,6 +1,6 @@
 import {pageHtml,pageJS} from './page.mjs';
 const tokenRE=/^[A-Za-z0-9_-]{43}$/,idRE=/^[A-Za-z0-9_-]{22}$/,hexRE=/^[0-9a-f]{64}$/;
-const INVITE_TTL=7*86400000, RETENTION=30*86400000, MAX_BODY=420000;
+const INVITE_TTL=7*86400000, MAX_BODY=420000;
 const te=new TextEncoder();
 const headers={'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Permissions-Policy':'camera=(), microphone=(), geolocation=()','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"};
 const hash=async s=>new Uint8Array(await crypto.subtle.digest('SHA-256',te.encode(s)));
@@ -9,7 +9,7 @@ function equal(a,b){if(a.length!==b.length)return false;if(typeof crypto.subtle.
 const sealed=(v,max)=>typeof v==='string'&&v.length<=max&&/^[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{24,}$/.test(v);
 class HttpError extends Error{constructor(status,message){super(message);this.status=status}}
 function fail(status,msg){throw new HttpError(status,msg)}
-function json(o,status,origin){return new Response(JSON.stringify(o),{status,headers:{...headers,'Content-Type':'application/json; charset=utf-8',...(origin?{'Access-Control-Allow-Origin':origin,'Vary':'Origin'}:{})}})}
+function json(o,status,origin){return new Response(JSON.stringify(o),{status,headers:{...headers,...(status===429?{'Retry-After':'60'}:{}),'Content-Type':'application/json; charset=utf-8',...(origin?{'Access-Control-Allow-Origin':origin,'Vary':'Origin'}:{})}})}
 async function read(req){
  if(!req.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail(415,'نوع الطلب غير صالح');
  const len=req.headers.get('content-length');if(len&&Number(len)>MAX_BODY)fail(413,'الطلب كبير جداً');
@@ -19,6 +19,12 @@ async function read(req){
  const bytes=new Uint8Array(size);let offset=0;for(const p of parts){bytes.set(p,offset);offset+=p.length}
  let o;try{o=JSON.parse(new TextDecoder().decode(bytes))}catch(_){fail(400,'طلب غير صالح')}
  if(!o||typeof o!=='object'||Array.isArray(o))fail(400,'طلب غير صالح');return o
+}
+function validOrigin(raw,local){try{const u=new URL(raw);return raw===u.origin&&!u.username&&!u.password&&!u.hostname.endsWith('.github.io')&&(u.protocol==='https:'||(local&&u.protocol==='http:'&&['127.0.0.1','localhost'].includes(u.hostname)))}catch(_){return false}}
+function configuration(req,env){const local=env.LOCAL_TEST==='1';if(!validOrigin(env.APP_ORIGIN,local)||!validOrigin(env.SIGNING_ORIGIN,local)||env.APP_ORIGIN===env.SIGNING_ORIGIN||!tokenRE.test(env.OWNER_KEY||'')||!tokenRE.test(env.RATE_SECRET||'')||env.RATE_SECRET===env.OWNER_KEY||!env.RATE_LIMITER?.limit||!env.DB)fail(503,'خدمة التوقيع غير مهيأة');if(new URL(req.url).origin!==env.SIGNING_ORIGIN)fail(403,'المصدر غير مصرح')}
+async function rateCheck(req,env,kind){const ip=req.headers.get('CF-Connecting-IP')|| (env.LOCAL_TEST==='1'?'test-loopback':'');if(!ip||ip.length>64)fail(503,'خدمة التوقيع غير مهيأة');
+ const key=await crypto.subtle.importKey('raw',te.encode(env.RATE_SECRET),{name:'HMAC',hash:'SHA-256'},false,['sign']);const digest=hex(new Uint8Array(await crypto.subtle.sign('HMAC',key,te.encode('jamiya-rate-v1:'+kind+':'+ip))));
+ const r=await env.RATE_LIMITER.limit({key:'jamiya-'+kind+':'+digest});if(!r||r.success!==true)fail(429,'محاولات كثيرة، حاول بعد دقيقة')
 }
 async function ownerAuth(req,env){
  if(!tokenRE.test(env.OWNER_KEY||''))fail(503,'خدمة التوقيع غير مهيأة');
@@ -30,14 +36,16 @@ const run=(env,sql,...args)=>env.DB.prepare(sql).bind(...args).run();
 const unavailable=()=>fail(404,'الدعوة غير متاحة أو منتهية');
 export default {async fetch(req,env){
  const url=new URL(req.url),path=url.pathname,origin=req.headers.get('Origin'),owner=path.startsWith('/api/owner/'),member=path.startsWith('/api/member/');
- const allowed=owner&&origin===env.APP_ORIGIN?origin:member&&origin===url.origin?origin:null;
+ const allowed=owner&&origin===env.APP_ORIGIN?origin:member&&origin===env.SIGNING_ORIGIN?origin:null;
  try{
+  configuration(req,env);
   if(req.method==='GET'&&(path==='/sign'||path==='/sign.js'))return new Response(path==='/sign'?pageHtml:pageJS,{headers:{...headers,'Content-Type':path==='/sign'?'text/html; charset=utf-8':'application/javascript; charset=utf-8'}});
   if(!owner&&!member)fail(404,'المسار غير موجود');
   // Exact owner origin, same-origin member page. No cookies; no wildcard CORS.
   if(!allowed)fail(403,'المصدر غير مصرح');
   if(req.method==='OPTIONS')return new Response(null,{status:204,headers:{...headers,'Access-Control-Allow-Origin':allowed,'Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'Content-Type, Authorization','Access-Control-Max-Age':'600','Vary':'Origin'}});
   if(req.method!=='POST')fail(405,'طريقة الطلب غير مسموحة');
+  await rateCheck(req,env,owner?'owner':'member');
   if(owner)await ownerAuth(req,env);
   if(!env.DB)fail(503,'خدمة التوقيع غير مهيأة');
   const b=await read(req),now=Date.now();
@@ -63,7 +71,7 @@ export default {async fetch(req,env){
    // Only the owner explicitly confirms local archival or expired unsigned requests.
    if(b.confirm!==true)fail(400,'يلزم تأكيد الحذف');
    const r=await run(env,'DELETE FROM jamiya_signatures WHERE id=? AND (signed_at IS NOT NULL OR revoked_at IS NOT NULL OR expires_at<=?)',b.id,now);
-   if(r.meta.changes!==1)fail(409,'لا يمكن حذف دعوة نشطة');
+   if(r.meta.changes!==1&&await first(env,'SELECT id FROM jamiya_signatures WHERE id=?',b.id))fail(409,'لا يمكن حذف دعوة نشطة');
    return json({status:'deleted'},200,allowed)
   }
   if(path!=='/api/member/read'&&path!=='/api/member/sign')fail(404,'المسار غير موجود');

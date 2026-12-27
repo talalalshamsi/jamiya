@@ -11,7 +11,7 @@ function make(shared=new Map()){
   navigator:{locks:{request:(n,o,f)=>Promise.resolve(f())}},
   localStorage:{getItem:k=>shared.get(k)??null,setItem:(k,v)=>shared.set(k,v),removeItem:k=>shared.delete(k)},
   FileReader:class{readAsText(f){this.result=f.content;this.onload()}readAsDataURL(f){this.result=f.content;this.onload()}}};
- vm.createContext(w);vm.runInContext(js.slice(0,js.lastIndexOf('\nif(vaultEnabled){showVaultUnlock()}else{')),w);
+ vm.createContext(w);vm.runInContext(js.slice(0,js.lastIndexOf('\nif(!deploymentMatch()){render()}else if(vaultEnabled){showVaultUnlock()}else{')),w);
  const run=s=>vm.runInContext(s,w);
  run("render=()=>{};close=()=>resetProof();toast=t=>globalThis.alerts.push(t);sheet=h=>{resetProof();globalThis.lastSheet=h};showReceipt=()=>{};showPaid=()=>{};showOutDone=()=>{};showEdit=()=>{};makeDoc=()=>{};padData=()=> 'data:image/png;base64,iVBORw0KGgo=';");
  w.alerts=alerts;
@@ -86,17 +86,20 @@ test('member receives unsigned versioned terms, returns signed proof, and accept
 test('owner app creates text link, pulls signed response and locally archives approval without exporting owner key',async()=>{
  const {DatabaseSync}=require('node:sqlite'),db=new DatabaseSync(':memory:'),{default:worker}=await import('../signing/worker.mjs');
  db.exec(fs.readFileSync(path.join(__dirname,'..','signing/migrations/0001_signatures.sql'),'utf8'));const key=randomBytes(32).toString('base64url'),origin='https://sign.synthetic.example',app='https://app.synthetic.example';
- const env={APP_ORIGIN:app,OWNER_KEY:key,DB:{prepare(sql){return {bind(...args){const s=db.prepare(sql);return {first:async()=>s.get(...args)||null,run:async()=>({meta:{changes:Number(s.run(...args).changes)}})}}}}}};
+ const env={APP_ORIGIN:app,SIGNING_ORIGIN:origin,OWNER_KEY:key,RATE_SECRET:randomBytes(32).toString('base64url'),RATE_LIMITER:{limit:async()=>({success:true})},DB:{prepare(sql){return {bind(...args){const s=db.prepare(sql);return {first:async()=>s.get(...args)||null,run:async()=>({meta:{changes:Number(s.run(...args).changes)}})}}}}}};
  try{
-  const t=make();t.seed(false);t.w.fetch=(url,opts)=>worker.fetch(new Request(url,{...opts,headers:{...opts.headers,Origin:app}}),env);
+  const t=make();t.seed(false);t.w.fetch=(url,opts)=>worker.fetch(new Request(url,{...opts,headers:{...opts.headers,Origin:app,'CF-Connecting-IP':'192.0.2.2'}}),env);
   t.run(`signingSession={origin:${JSON.stringify(origin)},key:${JSON.stringify(key)}}`);
   await t.run("remotePrepare('a')");let q=t.state().members[0].remoteInvite;a.equal(q.status,'published');a.match(t.w.lastSheet,/إرسال الشروط نصاً/);a.match(t.w.lastSheet,/\/sign#/);a.ok(!JSON.stringify(t.state()).includes(key));a.ok(!t.w.lastSheet.includes(q.key));a.ok(!t.w.lastSheet.includes(q.token));a.ok(t.w.lastSheet.includes(q.challenge));
   const png='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+4n1sAAAAASUVORK5CYII=';
   const response=await t.run(`remoteCrypto('seal',S.members[0].remoteInvite,'signature',{id:${JSON.stringify(q.id)},digest:${JSON.stringify(q.digest)},version:1,name:'A',consent:true,signature:${JSON.stringify(png)}})`);
-  const result=await worker.fetch(new Request(origin+'/api/member/sign',{method:'POST',headers:{'Origin':origin,'Content-Type':'application/json'},body:JSON.stringify({id:q.id,token:q.token,cipher:response})}),env);a.equal(result.status,200);
+  const result=await worker.fetch(new Request(origin+'/api/member/sign',{method:'POST',headers:{'Origin':origin,'Content-Type':'application/json','CF-Connecting-IP':'192.0.2.3'},body:JSON.stringify({id:q.id,token:q.token,cipher:response})}),env);a.equal(result.status,200);
   t.w.document.hidden=true;await t.run('pollRemote()');a.equal(t.state().members[0].remoteInvite.status,'published');
   t.w.document.hidden=false;await t.run('pollRemote()');q=t.state().members[0].remoteInvite;a.equal(q.status,'received');a.equal(t.state().members[0].agreed,undefined);t.inputs['#remoteVerified']={checked:true};await t.click('remoteaccept',{id:'a'});a.equal(t.state().members[0].remoteInvite.status,'accepted');a.equal(t.state().members[0].sig,png);a.equal(t.run('agreedCurrent(S.members[0])'),true);a.ok(!JSON.stringify(t.state()).includes(key));
   a.equal(make(t.shared).run("S.members[0].remoteInvite.status"),'accepted');
+  await t.run("activateVault('Synthetic-strong-passphrase42','Synthetic-strong-passphrase42')");
+  await a.rejects(t.run("remotePurge('a')"),/نسخة مشفرة/);a.equal(db.prepare('SELECT count(*) n FROM jamiya_signatures').get().n,1);
+  await t.run('verifyBackup(baseRaw)');await t.run("remotePurge('a')");a.equal(db.prepare('SELECT count(*) n FROM jamiya_signatures').get().n,0);a.equal(t.run("S.members[0].sig"),png);a.ok(t.run("S.members[0].remoteInvite.serverDeletedAt"));
  }finally{db.close()}
 });
 
